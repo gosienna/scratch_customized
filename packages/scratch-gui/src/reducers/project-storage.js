@@ -28,6 +28,8 @@ const readLastKind = () => {
 const initialState = {
     /** null when closed, otherwise 'projects' (My Projects), 'history' (version history) or 'commit'. */
     dialog: null,
+    /** What to do as the dialog opens: 'pull' (History pulls from the backup), or null. */
+    dialogIntent: null,
     /**
      * The repository of the current project, or null before its first commit:
      * {repoId, name, backupKind, backupId}, where the backup fields are null when it is kept only in this browser.
@@ -47,9 +49,9 @@ const reducer = function (state, action) {
     if (typeof state === 'undefined') state = initialState;
     switch (action.type) {
     case OPEN_DIALOG:
-        return {...state, dialog: action.purpose};
+        return {...state, dialog: action.purpose, dialogIntent: action.intent};
     case CLOSE_DIALOG:
-        return {...state, dialog: null};
+        return {...state, dialog: null, dialogIntent: null};
     case SET_CURRENT:
         return {...state, current: action.current, branch: action.branch, vcsStatus: null};
     case SET_VCS_STATUS:
@@ -69,9 +71,10 @@ const reducer = function (state, action) {
 
 /**
  * @param {'projects'|'history'|'commit'} purpose - which page or dialog to open.
+ * @param {?'pull'} [intent] - what to do as it opens.
  * @returns {object} the action.
  */
-const openProjectStorage = purpose => ({type: OPEN_DIALOG, purpose});
+const openProjectStorage = (purpose, intent = null) => ({type: OPEN_DIALOG, purpose, intent});
 const closeProjectStorage = () => ({type: CLOSE_DIALOG});
 /**
  * @param {?{repoId: string, name: string, backupKind: ?string, backupId: ?string}} current - the repository of

@@ -18,6 +18,11 @@ const messages = defineMessages({
     },
     newBranch: {id: 'gui.customized.vcs.newBranch', defaultMessage: 'New branch…', description: 'Branch menu item'},
     history: {id: 'gui.customized.vcs.history', defaultMessage: 'History…', description: 'Branch menu item'},
+    pull: {
+        id: 'gui.customized.vcs.pull',
+        defaultMessage: 'Pull from {place}…',
+        description: 'Branch menu item: bring in changes made on another computer to the project\'s backup'
+    },
     commit: {id: 'gui.customized.vcs.commit', defaultMessage: 'Commit', description: 'Menu bar button'},
     commitTitle: {
         id: 'gui.customized.vcs.commitTitle',
@@ -51,6 +56,7 @@ const VcsBar = ({
     committing,
     hasChanges,
     menuOpen,
+    pullPlace,
     saved,
     status,
     onBranchClick,
@@ -60,6 +66,7 @@ const VcsBar = ({
     onCommitSubmit,
     onHistoryClick,
     onNewBranchClick,
+    onPullClick,
     onSwitchBranch
 }) => {
     const intl = useIntl();
@@ -110,6 +117,18 @@ const VcsBar = ({
                                 {intl.formatMessage(messages.newBranch)}
                             </button>
                         </li>
+                        {pullPlace && (
+                            <li>
+                                <button
+                                    role="menuitem"
+                                    className={styles.menuItem}
+                                    onClick={onPullClick}
+                                >
+                                    <span className={styles.check} />
+                                    {intl.formatMessage(messages.pull, {place: pullPlace})}
+                                </button>
+                            </li>
+                        )}
                         <li>
                             <button
                                 role="menuitem"
@@ -193,6 +212,8 @@ VcsBar.propTypes = {
     committing: PropTypes.bool,
     hasChanges: PropTypes.bool,
     menuOpen: PropTypes.bool,
+    /** Where the project is backed up, to pull from; null when it is not. */
+    pullPlace: PropTypes.string,
     saved: PropTypes.bool,
     status: PropTypes.shape({message: PropTypes.string, error: PropTypes.bool}),
     onBranchClick: PropTypes.func.isRequired,
@@ -202,6 +223,7 @@ VcsBar.propTypes = {
     onCommitSubmit: PropTypes.func.isRequired,
     onHistoryClick: PropTypes.func.isRequired,
     onNewBranchClick: PropTypes.func.isRequired,
+    onPullClick: PropTypes.func.isRequired,
     onSwitchBranch: PropTypes.func.isRequired
 };
 

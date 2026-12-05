@@ -108,3 +108,45 @@
     border: 1px solid $ui-black-transparent;
     border-radius: 0.25rem;
 }
+
+.branches {
+    margin-bottom: 0.75rem;
+}
+
+.branches ul {
+    list-style: none;
+    margin: 0.25rem 0 0;
+    padding: 0;
+}
+
+.branches li {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0.2rem 0;
+}
+
+.branch-name {
+    flex: 1;
+}
+
+.resolve {
+    margin-bottom: 0.75rem;
+    padding: 0.75rem;
+    border: 2px solid $looks-secondary;
+    border-radius: 0.5rem;
+}
+
+.conflict {
+    margin: 0 0 0.75rem;
+    border: 1px solid $ui-black-transparent;
+    border-radius: 0.25rem;
+}
+
+.conflict legend {
+    font-weight: bold;
+}
+
+.conflict label {
+    margin-right: 1rem;
+}

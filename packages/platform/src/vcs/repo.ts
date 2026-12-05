@@ -14,6 +14,7 @@ import JSZip from 'jszip'
 import type { SerializedProject } from '../sb3/types'
 import { safeFileName } from '../storage/types'
 import { targetToText } from '../text'
+import { describeTarget, mergeProjects, type Resolution, type TargetPart } from './merge'
 
 export interface ProjectRepo {
   fs: PromiseFsClient
@@ -309,10 +310,144 @@ export const switchBranch = async (repo: ProjectRepo, name: string): Promise<Arr
   return readVersion(repo, head)
 }
 
+/** Delete a branch other than the current one. */
+export const deleteBranch = async (repo: ProjectRepo, name: string): Promise<void> => {
+  if (name === (await currentBranch(repo))) throw new Error(`"${name}" is the current branch; switch away first`)
+  await git.deleteBranch({ ...repo, ref: name })
+}
+
+/** True when every version on branch `name` is also on the current branch. */
+export const isBranchMerged = async (repo: ProjectRepo, name: string): Promise<boolean> => {
+  const [head, theirs] = await Promise.all([
+    git.resolveRef({ ...repo, ref: 'HEAD' }),
+    git.resolveRef({ ...repo, ref: name }),
+  ])
+  return head === theirs || git.isDescendent({ ...repo, oid: head, ancestor: theirs, depth: -1 })
+}
+
+export interface MergeConflict {
+  /** The sprite's name, or the Stage's. */
+  target: string
+  /** The parts of it both sides changed in different ways. */
+  parts: TargetPart[]
+  /** Unified diffs of `describeTarget`, from the common version to ours and to theirs. */
+  ours: string
+  theirs: string
+}
+
+export type MergeResult =
+  | { status: 'up-to-date' }
+  | { status: 'fast-forward'; sb3: ArrayBuffer }
+  | { status: 'merged'; oid: string; sb3: ArrayBuffer }
+  | { status: 'conflicts'; conflicts: MergeConflict[] }
+
+export interface MergeOptions {
+  author: Author
+  message?: string
+  /** Which side to keep for each target both sides changed (from a previous `conflicts` result). */
+  resolutions?: Record<string, Resolution>
+}
+
+const EMPTY_PROJECT: SerializedProject = { targets: [], monitors: [], extensions: [], meta: {} }
+
+const readProject = async (repo: ProjectRepo, oid: string): Promise<SerializedProject> => {
+  const json = await readText(repo, oid, PROJECT_FILE)
+  if (json === undefined) throw new Error(`Version ${oid.slice(0, 7)} has no Scratch project (project.json)`)
+  return JSON.parse(json) as SerializedProject
+}
+
+/** A unified diff of how a target changed between two projects. */
+const targetPatch = (name: string, before: SerializedProject, after: SerializedProject) => {
+  const describe = (project: SerializedProject) => {
+    const target = project.targets.find((t) => t.name === name)
+    return target ? describeTarget(target) : ''
+  }
+  return createTwoFilesPatch(`${name} (before)`, `${name} (after)`, describe(before), describe(after), '', '', {
+    context: 3,
+  })
+}
+
+/**
+ * Merge commit `theirs` into the current branch. Moves the branch forward when it has nothing theirs lacks;
+ * otherwise merges the projects sprite by sprite and commits the result with both parents. Returns the conflicts,
+ * writing nothing, when both sides changed a target that `resolutions` does not settle.
+ */
+export const mergeCommit = async (repo: ProjectRepo, theirs: string, options: MergeOptions): Promise<MergeResult> => {
+  const ours = await headVersion(repo)
+  const isAncestor = (oid: string, ancestor: string) =>
+    oid === ancestor || git.isDescendent({ ...repo, oid, ancestor, depth: -1 })
+  if (ours && (await isAncestor(ours, theirs))) return { status: 'up-to-date' }
+  if (!ours || (await isAncestor(theirs, ours))) {
+    await git.writeRef({ ...repo, ref: `refs/heads/${await currentBranch(repo)}`, value: theirs, force: true })
+    await git.checkout({ ...repo, ref: await currentBranch(repo), force: true })
+    return { status: 'fast-forward', sb3: await readVersion(repo, theirs) }
+  }
+
+  const [base] = (await git.findMergeBase({ ...repo, oids: [ours, theirs] })) as string[]
+  const [baseProject, ourProject, theirProject] = await Promise.all([
+    base ? readProject(repo, base) : EMPTY_PROJECT,
+    readProject(repo, ours),
+    readProject(repo, theirs),
+  ])
+  const { project, conflicts } = mergeProjects(baseProject, ourProject, theirProject, options.resolutions)
+  if (conflicts.length > 0) {
+    return {
+      status: 'conflicts',
+      conflicts: conflicts.map(({ target, parts }) => ({
+        target,
+        parts,
+        ours: targetPatch(target, baseProject, ourProject),
+        theirs: targetPatch(target, baseProject, theirProject),
+      })),
+    }
+  }
+
+  const zip = new JSZip()
+  zip.file(PROJECT_FILE, JSON.stringify(project))
+  const assets = new Map(
+    [...(await treeEntries(repo, theirs, ASSETS_DIR)), ...(await treeEntries(repo, ours, ASSETS_DIR))].map((e) => [
+      e.path,
+      e.oid,
+    ]),
+  )
+  for (const target of project.targets) {
+    for (const asset of [...(target.costumes as AssetRef[]), ...(target.sounds as AssetRef[])]) {
+      const name = asset.md5ext ?? `${asset.assetId}.${asset.dataFormat}`
+      const oid = assets.get(name)
+      // An asset neither version has stays missing, as `readVersion` leaves it.
+      if (!oid) continue
+      zip.file(name, (await git.readBlob({ ...repo, oid })).blob)
+    }
+  }
+  const sb3 = await zip.generateAsync({ type: 'arraybuffer', compression: 'DEFLATE' })
+  await writeWorkingTree(repo, sb3)
+  await stageAll(repo)
+  const oid = await git.commit({
+    ...repo,
+    message: options.message ?? 'Merged',
+    author: { name: options.author.name, email: options.author.email ?? '' },
+    parent: [ours, theirs],
+  })
+  return { status: 'merged', oid, sb3 }
+}
+
+interface AssetRef {
+  assetId: string
+  dataFormat: string
+  md5ext?: string
+}
+
+/** Merge branch `name` into the current branch (see `mergeCommit`). */
+export const mergeBranch = async (repo: ProjectRepo, name: string, options: MergeOptions): Promise<MergeResult> =>
+  mergeCommit(repo, await git.resolveRef({ ...repo, ref: name }), {
+    ...options,
+    message: options.message ?? `Merge ${name} into ${await currentBranch(repo)}`,
+  })
+
 export interface RemoteOptions {
   /** HTTPS URL of a GitHub/GitLab repository. */
   url: string
-  /** A personal access token with permission to push. */
+  /** A personal access token: needed to push, and to pull from a private repository. */
   token: string
   /** isomorphic-git needs a CORS proxy for GitHub, e.g. https://cors.isomorphic-git.org. */
   corsProxy?: string
@@ -330,4 +465,30 @@ export const pushToRemote = async (repo: ProjectRepo, options: RemoteOptions): P
     onAuth: () => ({ username: options.token, password: 'x-oauth-basic' }),
   })
   if (!result.ok) throw new Error(`Push failed: ${result.error ?? 'unknown error'}`)
+}
+
+/** The URL of the remote repository last pushed to or pulled from, if any. */
+export const getRemoteUrl = async (repo: ProjectRepo): Promise<string | undefined> =>
+  ((await git.getConfig({ ...repo, path: 'remote.origin.url' })) as string | undefined) ?? undefined
+
+/** Fetch the current branch from a remote repository and merge it in (see `mergeCommit`). */
+export const pullFromRemote = async (
+  repo: ProjectRepo,
+  options: RemoteOptions,
+  merge: MergeOptions,
+): Promise<MergeResult> => {
+  await git.setConfig({ ...repo, path: 'remote.origin.url', value: options.url })
+  const branch = await currentBranch(repo)
+  const { fetchHead } = await git.fetch({
+    ...repo,
+    http,
+    remote: 'origin',
+    ref: branch,
+    singleBranch: true,
+    tags: false,
+    corsProxy: options.corsProxy,
+    ...(options.token && { onAuth: () => ({ username: options.token, password: 'x-oauth-basic' }) }),
+  })
+  if (!fetchHead) throw new Error(`The remote repository has no branch "${branch}"`)
+  return mergeCommit(repo, fetchHead, { ...merge, message: merge.message ?? `Merge ${options.url} ${branch}` })
 }

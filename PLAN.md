@@ -118,7 +118,8 @@ Add `packages/platform/src/vcs/`, using `isomorphic-git` with `lightning-fs` (In
   - History log with thumbnails. A commit hook saves a stage thumbnail as `thumbnail.png`.
   - Checkout or restore a commit, or "open as copy".
   - Diff view: per-sprite line diff of `text/*.py` between two commits, plus added and removed costumes and sounds.
-  - Branches: create, switch and delete. Merging is **out of scope** for now; on conflicts, only "keep mine" or "keep theirs" per sprite.
+  - Branches: create, switch, delete and merge. Merging is Scratch-aware and three-way, sprite by sprite (`vcs/merge.ts`); when both sides changed a sprite (or the Stage's backdrops and code) the user picks "keep mine" or "keep theirs" for it. Running state (positions, variable values) never conflicts, and the Stage's global variables, lists and broadcasts are merged one by one.
+  - Pull: from the project's folder/Drive backup and from the GitHub/GitLab repository it is pushed to, merged the same way.
 - The `.sb3` export is unchanged and always comes from the working copy, so it stays compatible with official Scratch.
 
 ### Phase 5: Compatibility test suite (written alongside each phase)
@@ -240,7 +241,7 @@ For each release, take 5 key fixtures and:
 | Projects are Git repositories in the browser; Save = commit; the whole history is backed up as one Git bundle (`<name>.scratch.bundle`) to a local folder or Google Drive folder; old `.sb3` files there are imported; My Projects page with thumbnails | `packages/platform/src/{storage,vcs/bundle.ts}`, `lib/customized/project-repo.js`, `containers/customized/project-library.jsx` | bundle round trip + `git clone`/`fsck` by desktop Git; GUI service test (commit, backup, conflict, open, import); saved to and opened from Drive live |
 | Branch chip and Commit button in the menu bar (Ctrl/Cmd+S, File > Save now) | `containers/customized/vcs-bar.jsx`, `components/customized/vcs-bar.jsx` | browser checks |
 | Text mode, Python and JavaScript styles | `packages/platform/src/text/`, `containers/customized/text-code-panel.jsx` | round trip of every fixture in both dialects + behavior check; browser checks |
-| Git version history (save, diff, open, download .sb3, branches, push) | `packages/platform/src/vcs/`, `containers/customized/history-modal.jsx` | Node test with a real repo; browser checks |
+| Git version history (save, diff, open, download .sb3, branches, merge, delete branch, pull from backup or GitHub, push) | `packages/platform/src/vcs/`, `containers/customized/history-modal.jsx` | pure merge tests (`test/merge.test.ts`); Node test with a real repo; GUI service test; browser checks |
 | Compatibility suite, Levels 1–3 and the manual checklist (Level 5) | `test/compat/` | 32 tests vs. official npm scratch-vm; 24 files opened in the official GUI built from the upstream tag |
 | AI helper panel (Claude Haiku 5.5 by default, or Sonnet 5.5 / Opus 5.5 from the panel's model picker; user's own API key): reads sprites/scripts/state, sees costumes as pictures, runs the project or one script/loop for a few seconds, reads console errors tagged with the failing block; with Settings > AI helper > "Can also change the project" (off by default) it writes code, creates sprites and draws SVG costumes | `packages/platform/src/assistant/`, `containers/customized/ai-assistant-panel.jsx` | VM tests (`test/vm/assistant.test.ts`); browser checks |
 | GitHub Pages build and deploy, CI | `scripts/build-pages.sh`, `.github/workflows/{ci,pages}.yml` | site served under `/scratch_customized/` with no failed requests |
@@ -261,7 +262,7 @@ For each release, take 5 key fixtures and:
   touches the project. About 90 blocks have a text form; every other block round-trips as `scratch_block(...)`.
 - **Git is the only project format** (no `.sb3` stores): a project's repository lives in the browser, and a folder
   or Drive keeps a Git bundle of it (desktop Git can `git clone` it). A save that finds the backup changed elsewhere
-  on the same branch keeps the commit locally and does not overwrite the backup (merge is not built yet).
+  on the same branch keeps the commit locally and does not overwrite the backup; Pull merges the two.
   `.sb3` files are made only by File > Save to your computer and History > Download .sb3.
 - **Pages path**: the GitHub repository is `scratch_customized`, so the site is at `/scratch_customized/`.
 - Upstream's npm-release, preview-deploy, i18n and bot workflows were removed (they would fail in this fork).
@@ -270,9 +271,8 @@ For each release, take 5 key fixtures and:
 - Typing an expression directly into a number slot (use the `ƒ` block for now).
 - Renaming a custom block does not rename its block-local variables; renaming a variable does not update
   expressions that mention it.
-- Git: push only to GitHub (no pull); no merge yet, so a backup changed on two computers must be saved as a new
-  project. Planned next: a Scratch-aware three-way merge with a per-sprite Resolve dialog, then autosave to the
-  working tree, commit to another branch, and Put aside / Bring back (stash).
+- Git: merge conflicts are settled per sprite, not per script. Planned next: autosave to the working tree, commit to
+  another branch, and Put aside / Bring back (stash).
 - Compatibility Level 4 (a corpus of ~50 real community projects).
 - Offline service worker (PWA) and an About dialog linking the source (AGPL).
 - Google Picker and the local-folder picker have not been tried live (the folder picker is a native dialog that

@@ -73,6 +73,7 @@ const VcsBarContainer = ({
     onCloseCommit,
     onOpenCommit,
     onOpenHistory,
+    onPull,
     onStatus,
     onStored
 }) => {
@@ -171,6 +172,11 @@ const VcsBarContainer = ({
         onOpenHistory();
     }, [onOpenHistory]);
 
+    const handlePullClick = useCallback(() => {
+        setMenuOpen(false);
+        onPull();
+    }, [onPull]);
+
     const handleCommitClick = useCallback(() => {
         setMenuOpen(false);
         if (committing) onCloseCommit();
@@ -214,6 +220,8 @@ const VcsBarContainer = ({
                 committing={committing}
                 hasChanges={projectChanged}
                 menuOpen={menuOpen}
+                pullPlace={current?.backupKind && current.backupId ?
+                    intl.formatMessage(messages[current.backupKind]) : null}
                 saved={Boolean(current)}
                 status={status}
                 onBranchClick={handleBranchClick}
@@ -223,6 +231,7 @@ const VcsBarContainer = ({
                 onCommitSubmit={handleCommitSubmit}
                 onHistoryClick={handleHistoryClick}
                 onNewBranchClick={handleNewBranchClick}
+                onPullClick={handlePullClick}
                 onSwitchBranch={handleSwitchBranch}
             />
         </div>
@@ -232,7 +241,7 @@ const VcsBarContainer = ({
 VcsBarContainer.propTypes = {
     branch: PropTypes.string,
     committing: PropTypes.bool,
-    current: PropTypes.shape({repoId: PropTypes.string, backupKind: PropTypes.string}),
+    current: PropTypes.shape({repoId: PropTypes.string, backupKind: PropTypes.string, backupId: PropTypes.string}),
     projectChanged: PropTypes.bool,
     projectTitle: PropTypes.string.isRequired,
     status: PropTypes.shape({message: PropTypes.string, error: PropTypes.bool}),
@@ -240,6 +249,7 @@ VcsBarContainer.propTypes = {
     onCloseCommit: PropTypes.func.isRequired,
     onOpenCommit: PropTypes.func.isRequired,
     onOpenHistory: PropTypes.func.isRequired,
+    onPull: PropTypes.func.isRequired,
     onStatus: PropTypes.func.isRequired,
     onStored: PropTypes.func.isRequired
 };
@@ -258,6 +268,8 @@ const mapDispatchToProps = dispatch => ({
     onCloseCommit: () => dispatch(closeProjectStorage()),
     onOpenCommit: () => dispatch(openProjectStorage('commit')),
     onOpenHistory: () => dispatch(openProjectStorage('history')),
+    // History pulls as it opens, so that conflicts can be settled there.
+    onPull: () => dispatch(openProjectStorage('history', 'pull')),
     onStatus: status => dispatch(setVcsStatus(status)),
     /**
      * @param {object} current - the project's repository.

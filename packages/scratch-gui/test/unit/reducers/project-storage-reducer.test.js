@@ -14,6 +14,13 @@ test('opens and closes the My Projects page', () => {
     expect(reducer(open, closeProjectStorage()).dialog).toBeNull();
 });
 
+test('opens History with an intent, which closing forgets', () => {
+    const open = reducer(projectStorageInitialState, openProjectStorage('history', 'pull'));
+    expect(open).toMatchObject({dialog: 'history', dialogIntent: 'pull'});
+    expect(reducer(open, closeProjectStorage()).dialogIntent).toBeNull();
+    expect(reducer(projectStorageInitialState, openProjectStorage('history')).dialogIntent).toBeNull();
+});
+
 test('remembers the last store shown, also in localStorage', () => {
     const state = reducer(projectStorageInitialState, setLastStoreKind('drive'));
     expect(state.lastKind).toBe('drive');

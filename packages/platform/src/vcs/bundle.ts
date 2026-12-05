@@ -7,7 +7,15 @@
  */
 import git from 'isomorphic-git'
 import type { PromiseFsClient } from 'isomorphic-git'
-import { openProjectRepo, type ProjectRepo } from './repo'
+import {
+  currentBranch,
+  mergeCommit,
+  readVersion,
+  type MergeOptions,
+  type MergeResult,
+  openProjectRepo,
+  type ProjectRepo,
+} from './repo'
 
 const SIGNATURE = '# v2 git bundle\n'
 const PACK_DIR = '.git/objects/pack'
@@ -196,4 +204,22 @@ export const syncFromBundle = async (
     }
   }
   return result
+}
+
+/**
+ * Take in everything a bundle has: other branches as `syncFromBundle` does, then the current branch, merged with
+ * the bundle's version of it when both have changes (see `mergeCommit`). The project must be reloaded from the
+ * current branch afterwards.
+ */
+export const pullFromBundle = async (
+  repo: ProjectRepo,
+  bytes: Uint8Array,
+  merge: MergeOptions,
+): Promise<MergeResult & { updated: string[] }> => {
+  const { diverged, updated } = await syncFromBundle(repo, bytes, { moveCurrent: true })
+  const current = await currentBranch(repo)
+  const theirs = parseBundle(bytes).branches.get(current)
+  if (theirs && diverged.includes(current)) return { ...(await mergeCommit(repo, theirs, merge)), updated }
+  if (!updated.includes(current)) return { status: 'up-to-date', updated }
+  return { status: 'fast-forward', sb3: await readVersion(repo, theirs ?? ''), updated }
 }

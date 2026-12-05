@@ -31,21 +31,48 @@ export {
   commitProject,
   createBranch,
   currentBranch,
+  deleteBranch,
   diffVersions,
+  getRemoteUrl,
   getRepoSetting,
   headVersion,
+  isBranchMerged,
   listBranches,
   listProjectRepos,
   listVersions,
+  mergeBranch,
+  mergeCommit,
   openProjectRepo,
+  pullFromRemote,
   pushToRemote,
   readVersion,
   setRepoSetting,
   switchBranch,
 } from './vcs/repo'
-export type { Author, ProjectRepo, RemoteOptions, RepoSetting, RepoSummary, Version, VersionDiff } from './vcs/repo'
+export type {
+  Author,
+  MergeConflict,
+  MergeOptions,
+  MergeResult,
+  ProjectRepo,
+  RemoteOptions,
+  RepoSetting,
+  RepoSummary,
+  Version,
+  VersionDiff,
+} from './vcs/repo'
 export { deleteBrowserRepo, getBrowserGitFs, listBrowserRepos, newProjectId, repoDirFor } from './vcs/browser-fs'
-export { bundleToken, cloneBundle, createBundle, parseBundle, repoToken, syncFromBundle } from './vcs/bundle'
+export {
+  bundleToken,
+  cloneBundle,
+  createBundle,
+  parseBundle,
+  pullFromBundle,
+  repoToken,
+  syncFromBundle,
+} from './vcs/bundle'
 export type { Bundle, ParsedBundle, SyncResult } from './vcs/bundle'
+export { describeTarget, mergeProjects } from './vcs/merge'
+export type { ProjectMerge, Resolution, TargetConflict, TargetPart } from './vcs/merge'
 
 export * from './assistant'

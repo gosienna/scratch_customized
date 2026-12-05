@@ -45,16 +45,23 @@ jest.mock('../../../src/lib/customized/project-thumbnail', () => ({
 jest.mock('../../../src/lib/customized/reload-project', () => ({reloadProject: jest.fn()}));
 
 import {
+    createProjectBranch,
+    deleteProjectBranch,
     listBrowserProjects,
     openStoredProject,
+    pullProjectFromBackup,
     saveProject
 } from '../../../src/lib/customized/project-repo';
+import {reloadProject} from '../../../src/lib/customized/reload-project';
 import {
     cloneBundle,
     commitProject,
     createBundle,
+    listBranches,
     listVersions,
-    openProjectRepo
+    openProjectRepo,
+    parseBundle,
+    switchBranch
 } from '@scratch-customized/platform';
 
 const stage = say => {
@@ -163,6 +170,40 @@ test('backs the whole history up as one bundle, and refuses to overwrite changes
     expect(mockFiles.get('file1').token).toBe(otherBundle.token);
     const repo = await openProjectRepo(fs, path.join(mockRoot, saved.current.repoId));
     expect((await listVersions(repo)).length).toBe(3);
+
+    // Pull finds the Stage changed on both sides and asks; keeping ours merges, loads and uploads the result.
+    const project = {vm, current: third.current, saveFirst: false};
+    const asked = await pullProjectFromBackup(project);
+    expect(asked).toMatchObject({status: 'conflicts', branch: 'main'});
+    expect(asked.conflicts.map(c => [c.target, c.parts])).toEqual([['Stage', ['scripts']]]);
+    expect(asked.conflicts[0].ours).toContain('+    say("three")');
+    expect(reloadProject).not.toHaveBeenCalled();
+
+    const pulled = await pullProjectFromBackup(project, {Stage: 'ours'});
+    expect(pulled).toMatchObject({status: 'merged', backupError: null});
+    const zip = await JSZip.loadAsync(reloadProject.mock.calls[0][1]);
+    expect(await zip.file('project.json').async('string')).toContain('three');
+    const versions = await listVersions(repo);
+    expect(versions[0].message).toMatch(/^Merge/);
+    expect(versions.map(v => v.message)).toContain('Elsewhere');
+    const backup = parseBundle(mockFiles.get('file1').data);
+    expect(backup.branches.get('main')).toBe(versions[0].oid);
+});
+
+test('deletes a branch and uploads the backup without it', async () => {
+    const vm = fakeVm();
+    vm.say = 'one';
+    const saved = await saveProject({vm, current: null, name: 'Game', backupKind: 'drive'});
+    await createProjectBranch(saved.current.repoId, 'idea');
+    await saveProject({vm, current: saved.current, name: 'Game'});
+    expect([...parseBundle(mockFiles.get('file1').data).branches.keys()].sort()).toEqual(['idea', 'main']);
+
+    const repo = await openProjectRepo(fs, path.join(mockRoot, saved.current.repoId));
+    await expect(deleteProjectBranch(saved.current, 'idea')).rejects.toThrow('current branch');
+    await switchBranch(repo, 'main');
+    expect(await deleteProjectBranch(saved.current, 'idea')).toEqual({backupError: null});
+    expect(await listBranches(repo)).toEqual(['main']);
+    expect([...parseBundle(mockFiles.get('file1').data).branches.keys()]).toEqual(['main']);
 });
 
 test('opens a bundle as a repository, and imports an old .sb3 as a new one', async () => {

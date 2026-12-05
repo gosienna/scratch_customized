@@ -23,7 +23,7 @@ editor-only feature needs a lowering, a raising rule, and a runtime that behaves
 - `packages/platform/` (TypeScript, Vite, Vitest): assistant (AI helper: project summary, test runs, console
   capture, Claude tool loop), compat (lower/raise), expr (typed expressions), runtime (VM primitives), storage
   (folder / Drive backups), text (Python/JS text mode), vcs (Git history; `bundle.ts` packs a repository into the
-  one-file backup). The GUI imports its **built** `dist/`.
+  one-file backup; `merge.ts` merges two versions of a project sprite by sprite, for Merge and Pull). The GUI imports its **built** `dist/`.
 - AI helper: `containers/customized/ai-assistant-panel.jsx` (chat panel, toggled by the menu bar's Helper button,
   `reducers/ai-assistant.js`). It calls the Anthropic API from the browser with a key each user pastes (kept in
   localStorage), with a model picker in the panel (Haiku 5.5 default, Sonnet 5.5, Opus 5.5). It reads, test-runs and sees costumes, and can select a sprite and scroll the code area to a
@@ -31,7 +31,8 @@ editor-only feature needs a lowering, a raising rule, and a runtime that behaves
   and comments, `lib/customized/ai-project-editor.js`) only when Settings > AI helper is set to "Can also change
   the project" (off by default).
 - Projects are Git repositories in the browser (LightningFS); Save = commit. `scratch-gui/src/lib/customized/
-  project-repo.js` commits, backs up and opens projects; a `.sb3` is only ever made on export.
+  project-repo.js` commits, backs up, opens, merges, pulls and deletes branches; a `.sb3` is only ever made on
+  export. Conflicts are settled in History's Resolve panel (`containers/customized/history-modal.jsx`).
 - `packages/scratch-gui/src/{lib,containers}/customized/` and `reducers/{editor-mode,project-storage}.js`: the
   GUI side. Edits to upstream files are marked `// CUSTOM`.
 - `packages/scratch-vm/src/virtual-machine.js`: the transform hook (`setProjectTransforms`, `addPrimitives`).

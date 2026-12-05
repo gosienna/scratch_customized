@@ -1,5 +1,5 @@
 // CUSTOM: version history (Git) for the current project — save versions, compare, restore or download them,
-// branch, push.
+// branch, merge, pull and push.
 import PropTypes from 'prop-types';
 import React, {useCallback, useEffect, useRef, useState} from 'react';
 import {defineMessages, useIntl} from 'react-intl';
@@ -8,6 +8,8 @@ import {
     currentBranch,
     diffVersions,
     fileNameFor,
+    getRemoteUrl,
+    isBranchMerged,
     listBranches,
     listVersions,
     pushToRemote,
@@ -19,7 +21,11 @@ import downloadBlob from '../../lib/download-blob';
 import {reloadProject} from '../../lib/customized/reload-project';
 import {
     createProjectBranch,
+    deleteProjectBranch,
+    mergeProjectBranch,
     openRepo,
+    pullProjectFromBackup,
+    pullProjectFromRemote,
     saveProject,
     switchProjectBranch
 } from '../../lib/customized/project-repo';
@@ -96,15 +102,109 @@ const messages = defineMessages({
         defaultMessage: 'Costumes/sounds removed: {list}',
         description: 'Diff'
     },
-    push: {id: 'gui.customized.history.push', defaultMessage: 'Push to GitHub/GitLab', description: 'Section'},
+    otherBranches: {
+        id: 'gui.customized.history.otherBranches',
+        defaultMessage: 'Other branches',
+        description: 'Heading of the list of branches other than the current one'
+    },
+    mergeInto: {
+        id: 'gui.customized.history.mergeInto',
+        defaultMessage: 'Merge into {branch}',
+        description: 'Button: bring a branch\'s changes into the current branch'
+    },
+    deleteBranch: {id: 'gui.customized.history.deleteBranch', defaultMessage: 'Delete', description: 'Button'},
+    confirmDelete: {
+        id: 'gui.customized.history.confirmDelete',
+        defaultMessage: 'Delete the branch "{branch}"?',
+        description: 'Confirm deleting a branch whose versions are all on the current branch'
+    },
+    confirmDeleteUnmerged: {
+        id: 'gui.customized.history.confirmDeleteUnmerged',
+        defaultMessage: 'Delete the branch "{branch}"? It has versions that are not on {current}; they will be lost.',
+        description: 'Confirm deleting a branch that was never merged'
+    },
+    deleted: {id: 'gui.customized.history.deleted', defaultMessage: 'Branch deleted.', description: 'Status'},
+    pullBackup: {
+        id: 'gui.customized.history.pullBackup',
+        defaultMessage: 'Pull from {place}',
+        description: 'Button: bring in changes made on another computer to the project\'s backup'
+    },
+    drive: {id: 'gui.customized.history.drivePlace', defaultMessage: 'Google Drive', description: 'Backup place'},
+    folder: {id: 'gui.customized.history.folderPlace', defaultMessage: 'the folder', description: 'Backup place'},
+    upToDate: {id: 'gui.customized.history.upToDate', defaultMessage: 'Already up to date.', description: 'Status'},
+    fastForward: {
+        id: 'gui.customized.history.fastForward',
+        defaultMessage: 'Updated to the latest version.',
+        description: 'Status after a pull or merge that only added newer versions'
+    },
+    merged: {
+        id: 'gui.customized.history.merged',
+        defaultMessage: 'Merged: both sides\' changes are in a new version.',
+        description: 'Status after a merge'
+    },
+    notBackedUp: {
+        id: 'gui.customized.history.notBackedUp',
+        defaultMessage: 'Not backed up: {error}',
+        description: 'Status when the upload to a folder or Drive failed'
+    },
+    conflictsIntro: {
+        id: 'gui.customized.history.conflictsIntro',
+        defaultMessage: 'Both sides changed these. Choose which version of each to keep:',
+        description: 'Shown above the list of sprites both sides of a merge changed'
+    },
+    stageTarget: {
+        id: 'gui.customized.history.stageTarget',
+        defaultMessage: 'Stage (backdrops and their code)',
+        description: 'The Stage in the list of things both sides of a merge changed'
+    },
+    changedOnBoth: {
+        id: 'gui.customized.history.changedOnBoth',
+        defaultMessage: 'Changed on both sides: {parts}',
+        description: 'Under a sprite in the merge conflict list: which of its parts both sides changed'
+    },
+    partScripts: {
+        id: 'gui.customized.history.partScripts',
+        defaultMessage: 'scripts and comments',
+        description: 'A part of a sprite, in "Changed on both sides: …"'
+    },
+    partCostumes: {id: 'gui.customized.history.partCostumes', defaultMessage: 'costumes', description: 'Sprite part'},
+    partBackdrops: {
+        id: 'gui.customized.history.partBackdrops',
+        defaultMessage: 'backdrops',
+        description: 'Stage part'
+    },
+    partSounds: {id: 'gui.customized.history.partSounds', defaultMessage: 'sounds', description: 'Sprite part'},
+    partVariables: {
+        id: 'gui.customized.history.partVariables',
+        defaultMessage: 'variables',
+        description: 'Sprite part'
+    },
+    partLists: {id: 'gui.customized.history.partLists', defaultMessage: 'lists', description: 'Sprite part'},
+    partBroadcasts: {
+        id: 'gui.customized.history.partBroadcasts',
+        defaultMessage: 'broadcasts',
+        description: 'Sprite part'
+    },
+    keepMine: {id: 'gui.customized.history.keepMine', defaultMessage: 'Keep mine', description: 'Radio button'},
+    keepTheirs: {id: 'gui.customized.history.keepTheirs', defaultMessage: 'Keep theirs', description: 'Radio button'},
+    myChanges: {id: 'gui.customized.history.myChanges', defaultMessage: 'My changes', description: 'Diff heading'},
+    theirChanges: {
+        id: 'gui.customized.history.theirChanges',
+        defaultMessage: 'Their changes',
+        description: 'Diff heading'
+    },
+    finishMerge: {id: 'gui.customized.history.finishMerge', defaultMessage: 'Finish merge', description: 'Button'},
+    cancel: {id: 'gui.customized.history.cancel', defaultMessage: 'Cancel', description: 'Button'},
+    push: {id: 'gui.customized.history.push', defaultMessage: 'GitHub/GitLab', description: 'Section'},
     remoteUrl: {id: 'gui.customized.history.remoteUrl', defaultMessage: 'Repository URL (https)', description: 'Label'},
     token: {
         id: 'gui.customized.history.token',
-        defaultMessage: 'Access token (not stored)',
+        defaultMessage: 'Access token (not stored; Pull from a public repository needs none)',
         description: 'Label for a personal access token'
     },
     proxy: {id: 'gui.customized.history.proxy', defaultMessage: 'CORS proxy', description: 'Label'},
     pushButton: {id: 'gui.customized.history.pushButton', defaultMessage: 'Push', description: 'Button'},
+    pullButton: {id: 'gui.customized.history.pullButton', defaultMessage: 'Pull', description: 'Button'},
     pushed: {id: 'gui.customized.history.pushed', defaultMessage: 'Pushed.', description: 'Status'}
 });
 
@@ -151,6 +251,72 @@ DiffView.propTypes = {
     }).isRequired
 };
 
+const mergeStatusMessages = {
+    'up-to-date': messages.upToDate,
+    'fast-forward': messages.fastForward,
+    'merged': messages.merged
+};
+
+const partMessages = {
+    scripts: messages.partScripts,
+    costumes: messages.partCostumes,
+    sounds: messages.partSounds,
+    variables: messages.partVariables,
+    lists: messages.partLists,
+    broadcasts: messages.partBroadcasts
+};
+
+const patchDiff = patch => ({scripts: [{sprite: '', patch}], assetsAdded: [], assetsRemoved: [], otherChanges: false});
+
+const ConflictView = ({conflict, resolution, onChange}) => {
+    const intl = useIntl();
+    // Scratch always names the Stage "Stage", and no sprite can have that name.
+    const label = conflict.target === 'Stage' ? intl.formatMessage(messages.stageTarget) : conflict.target;
+    return (
+        <fieldset className={styles.conflict}>
+            <legend>{label}</legend>
+            <p className={styles.hint}>
+                {intl.formatMessage(messages.changedOnBoth, {
+                    parts: conflict.parts.map(part => intl.formatMessage(
+                        part === 'costumes' && conflict.target === 'Stage' ? messages.partBackdrops : partMessages[part]
+                    )).join(', ')
+                })}
+            </p>
+            {['ours', 'theirs'].map(side => (
+                <label key={side}>
+                    <input
+                        type="radio"
+                        name={conflict.target}
+                        value={side}
+                        checked={resolution === side}
+                        onChange={onChange}
+                    />
+                    {intl.formatMessage(side === 'ours' ? messages.keepMine : messages.keepTheirs)}
+                </label>
+            ))}
+            <details>
+                <summary>{intl.formatMessage(messages.myChanges)}</summary>
+                <DiffView diff={patchDiff(conflict.ours)} />
+            </details>
+            <details>
+                <summary>{intl.formatMessage(messages.theirChanges)}</summary>
+                <DiffView diff={patchDiff(conflict.theirs)} />
+            </details>
+        </fieldset>
+    );
+};
+
+ConflictView.propTypes = {
+    conflict: PropTypes.shape({
+        target: PropTypes.string,
+        parts: PropTypes.arrayOf(PropTypes.string),
+        ours: PropTypes.string,
+        theirs: PropTypes.string
+    }).isRequired,
+    resolution: PropTypes.oneOf(['ours', 'theirs']).isRequired,
+    onChange: PropTypes.func.isRequired
+};
+
 /**
  * A stable event handler that always calls the latest `handler`.
  * @param {Function} handler - the current handler.
@@ -162,7 +328,16 @@ const useCallbackRef = handler => {
     return useCallback((...args) => ref.current(...args), []);
 };
 
-const HistoryModal = ({current, projectTitle, projectChanged, vm, onClose, onProjectChanged, onStored}) => {
+const HistoryModal = ({
+    current,
+    intent,
+    projectTitle,
+    projectChanged,
+    vm,
+    onClose,
+    onProjectChanged,
+    onStored
+}) => {
     const intl = useIntl();
     const [repo, setRepo] = useState(null);
     const [branch, setBranch] = useState('main');
@@ -175,6 +350,8 @@ const HistoryModal = ({current, projectTitle, projectChanged, vm, onClose, onPro
     const [busy, setBusy] = useState(false);
     const [status, setStatus] = useState(null);
     const [error, setError] = useState(null);
+    // A merge or pull waiting for the user to settle its conflicts: {source, conflicts, resolutions}.
+    const [pending, setPending] = useState(null);
 
     const refresh = useCallback(async activeRepo => {
         setBranch(await currentBranch(activeRepo));
@@ -190,6 +367,8 @@ const HistoryModal = ({current, projectTitle, projectChanged, vm, onClose, onPro
             .then(async opened => {
                 setRepo(opened);
                 await refresh(opened);
+                const url = await getRemoteUrl(opened);
+                if (url) setRemote(previous => ({...previous, url: previous.url || url}));
             })
             .catch(e => setError(e.message));
     }, [repoId, refresh]);
@@ -276,6 +455,72 @@ const HistoryModal = ({current, projectTitle, projectChanged, vm, onClose, onPro
         });
     });
 
+    /**
+     * Merge a branch, or pull from the backup or the remote repository, and show what happened.
+     * @param {{kind: 'branch'|'backup'|'remote', branch: ?string}} source - where the changes come from.
+     * @param {?object} resolutions - which side to keep for each target both sides changed.
+     * @returns {Promise<void>} resolves when it is done.
+     */
+    const merge = (source, resolutions = null) => run(async () => {
+        const project = {vm, current, saveFirst: projectChanged};
+        let result;
+        if (source.kind === 'branch') {
+            result = await mergeProjectBranch(project, source.branch, resolutions);
+        } else if (source.kind === 'backup') {
+            result = await pullProjectFromBackup(project, resolutions);
+        } else {
+            const options = {url: remote.url.trim(), token: remote.token};
+            const proxy = remote.proxy.trim();
+            result = await pullProjectFromRemote(project, proxy ? {...options, corsProxy: proxy} : options,
+                resolutions);
+        }
+        // Unsaved changes were committed first, so the editor now matches the branch either way.
+        onStored(current, result.branch, true);
+        await refresh(repo);
+        if (result.status === 'conflicts') {
+            const choices = Object.fromEntries(result.conflicts.map(c => [c.target, 'ours']));
+            setPending({source, conflicts: result.conflicts, resolutions: choices});
+            return;
+        }
+        setPending(null);
+        setStatus(intl.formatMessage(mergeStatusMessages[result.status]));
+        if (result.backupError) {
+            setError(intl.formatMessage(messages.notBackedUp, {error: result.backupError.message}));
+        }
+    });
+
+    // The branch menu's "Pull from…" opens this dialog to pull, so that conflicts can be settled here.
+    const pulledOnOpen = useRef(false);
+    useEffect(() => {
+        if (intent !== 'pull' || !repo || pulledOnOpen.current) return;
+        pulledOnOpen.current = true;
+        merge({kind: 'backup'});
+    }, [intent, repo]);
+
+    const handleMerge = useCallbackRef(event => merge({kind: 'branch', branch: event.currentTarget.dataset.branch}));
+    const handlePullBackup = useCallbackRef(() => merge({kind: 'backup'}));
+    const handlePullRemote = useCallbackRef(() => merge({kind: 'remote'}));
+    const handleFinishMerge = useCallbackRef(() => merge(pending.source, pending.resolutions));
+    const handleCancelMerge = useCallbackRef(() => setPending(null));
+    const handleResolutionChange = useCallbackRef(event => {
+        const {name, value} = event.target;
+        setPending(previous => ({...previous, resolutions: {...previous.resolutions, [name]: value}}));
+    });
+
+    const handleDeleteBranch = useCallbackRef(event => {
+        const name = event.currentTarget.dataset.branch;
+        run(async () => {
+            const merged = await isBranchMerged(repo, name);
+            const question = intl.formatMessage(merged ? messages.confirmDelete : messages.confirmDeleteUnmerged,
+                {branch: name, current: branch});
+            if (!confirm(question)) return; // eslint-disable-line no-alert
+            const {backupError} = await deleteProjectBranch(current, name);
+            await refresh(repo);
+            setStatus(intl.formatMessage(messages.deleted));
+            if (backupError) setError(intl.formatMessage(messages.notBackedUp, {error: backupError.message}));
+        });
+    });
+
     const handlePush = useCallbackRef(() => run(async () => {
         const options = {url: remote.url.trim(), token: remote.token};
         const proxy = remote.proxy.trim();
@@ -321,7 +566,70 @@ const HistoryModal = ({current, projectTitle, projectChanged, vm, onClose, onPro
                     >
                         {intl.formatMessage(messages.newBranch)}
                     </button>
+                    {current?.backupKind && current.backupId && (
+                        <button
+                            disabled={busy || !repo || versions.length === 0}
+                            onClick={handlePullBackup}
+                        >
+                            {intl.formatMessage(messages.pullBackup,
+                                {place: intl.formatMessage(messages[current.backupKind])})}
+                        </button>
+                    )}
                 </div>
+                {branches.length > 1 && (
+                    <div className={styles.branches}>
+                        <span className={styles.hint}>{intl.formatMessage(messages.otherBranches)}</span>
+                        <ul>
+                            {branches.filter(name => name !== branch).map(name => (
+                                <li key={name}>
+                                    <span className={styles.branchName}>{name}</span>
+                                    <button
+                                        data-branch={name}
+                                        disabled={busy}
+                                        onClick={handleMerge}
+                                    >
+                                        {intl.formatMessage(messages.mergeInto, {branch})}
+                                    </button>
+                                    <button
+                                        data-branch={name}
+                                        disabled={busy}
+                                        onClick={handleDeleteBranch}
+                                    >
+                                        {intl.formatMessage(messages.deleteBranch)}
+                                    </button>
+                                </li>
+                            ))}
+                        </ul>
+                    </div>
+                )}
+                {pending && (
+                    <div className={styles.resolve}>
+                        <p>{intl.formatMessage(messages.conflictsIntro)}</p>
+                        {pending.conflicts.map(conflict => (
+                            <ConflictView
+                                key={conflict.target}
+                                conflict={conflict}
+                                resolution={pending.resolutions[conflict.target]}
+                                onChange={handleResolutionChange}
+                            />
+                        ))}
+                        <div className={styles.row}>
+                            <button
+                                className={styles.primary}
+                                disabled={busy}
+                                onClick={handleFinishMerge}
+                            >
+                                {intl.formatMessage(messages.finishMerge)}
+                            </button>
+                            <button
+                                disabled={busy}
+                                onClick={handleCancelMerge}
+                            >
+                                {intl.formatMessage(messages.cancel)}
+                            </button>
+                        </div>
+                    </div>
+                )}
                 <div className={styles.row}>
                     <input
                         className={styles.message}
@@ -405,12 +713,20 @@ const HistoryModal = ({current, projectTitle, projectChanged, vm, onClose, onPro
                             onChange={handleRemoteChange}
                         />
                     </label>
-                    <button
-                        disabled={busy || !repo || !remote.url || !remote.token || versions.length === 0}
-                        onClick={handlePush}
-                    >
-                        {intl.formatMessage(messages.pushButton)}
-                    </button>
+                    <div className={styles.row}>
+                        <button
+                            disabled={busy || !repo || !remote.url || versions.length === 0}
+                            onClick={handlePullRemote}
+                        >
+                            {intl.formatMessage(messages.pullButton)}
+                        </button>
+                        <button
+                            disabled={busy || !repo || !remote.url || !remote.token || versions.length === 0}
+                            onClick={handlePush}
+                        >
+                            {intl.formatMessage(messages.pushButton)}
+                        </button>
+                    </div>
                 </details>
             </div>
         </Modal>
@@ -418,7 +734,13 @@ const HistoryModal = ({current, projectTitle, projectChanged, vm, onClose, onPro
 };
 
 HistoryModal.propTypes = {
-    current: PropTypes.shape({repoId: PropTypes.string}),
+    current: PropTypes.shape({
+        repoId: PropTypes.string,
+        name: PropTypes.string,
+        backupKind: PropTypes.string,
+        backupId: PropTypes.string
+    }),
+    intent: PropTypes.oneOf(['pull']),
     projectTitle: PropTypes.string.isRequired,
     projectChanged: PropTypes.bool,
     vm: PropTypes.shape({saveProjectSb3: PropTypes.func}).isRequired,
@@ -434,6 +756,7 @@ const HistoryModalWrapper = ({open, ...props}) => (open ? <HistoryModal {...prop
 const mapStateToProps = state => ({
     open: state.scratchGui.projectStorage.dialog === 'history',
     current: state.scratchGui.projectStorage.current,
+    intent: state.scratchGui.projectStorage.dialogIntent,
     projectTitle: state.scratchGui.projectTitle || 'Project',
     projectChanged: state.scratchGui.projectChanged,
     vm: state.scratchGui.vm

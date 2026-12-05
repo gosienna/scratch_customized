@@ -8,6 +8,7 @@ import {
     createBranch,
     createBundle,
     currentBranch,
+    deleteBranch,
     deleteBrowserRepo,
     getBrowserGitFs,
     getRepoSetting,
@@ -15,8 +16,11 @@ import {
     headVersion,
     legacyBrowserProjects,
     listBrowserRepos,
+    mergeBranch,
     newProjectId,
     openProjectRepo,
+    pullFromBundle,
+    pullFromRemote,
     readVersion,
     repoDirFor,
     setRepoSetting,
@@ -32,6 +36,7 @@ import {captureThumbnail} from './project-thumbnail';
 
 const AUTHOR = {name: 'Scratch Customized user'};
 const DEFAULT_MESSAGE = 'Saved version';
+const SAVE_BEFORE_MERGE_MESSAGE = 'Saved before merging';
 
 /** Thrown when a backup has commits this browser does not, on a branch both changed. */
 class BackupConflictError extends Error {}
@@ -66,7 +71,7 @@ const backUp = async (repo, {kind, id, name, thumbnail}) => {
                 throw new BackupConflictError(
                     `This project was also changed on another computer (in ${describeBackup(kind)}), on ` +
                     `${diverged.join(', ')}. Your version is saved in this browser; ` +
-                    'save it as a new project to keep both.'
+                    'use Pull to merge the two.'
                 );
             }
         }
@@ -77,6 +82,24 @@ const backUp = async (repo, {kind, id, name, thumbnail}) => {
     await setRepoSetting(repo, 'backupId', info.id);
     await setRepoSetting(repo, 'syncedToken', bundle.token);
     return info;
+};
+
+/**
+ * Back a repository up to where it is linked, if it is.
+ * @param {ProjectRepo} repo - the repository.
+ * @param {{name: string, backupKind: ?string, backupId: ?string}} target - the project's name and backup.
+ * @param {?Blob} thumbnail - the picture of the stage to save with it.
+ * @returns {Promise<{backupId: ?string, backupError: ?Error}>} the backup file, and why the upload failed (if it
+ * did; the repository is kept either way, and backed up again on the next save).
+ */
+const backUpIfLinked = async (repo, {name, backupKind, backupId}, thumbnail) => {
+    if (!backupKind) return {backupId, backupError: null};
+    try {
+        const info = await backUp(repo, {kind: backupKind, id: backupId, name, thumbnail});
+        return {backupId: info.id, backupError: null};
+    } catch (e) {
+        return {backupId, backupError: e};
+    }
 };
 
 /**
@@ -106,16 +129,11 @@ const saveProject = async ({vm, current, name, message, backupKind = current?.ba
     ]);
     const oid = await commitProject(repo, sb3, message?.trim() || DEFAULT_MESSAGE, AUTHOR);
     if (thumbnail) await setSetting(thumbnailKey(repoId), thumbnail);
-    let backupId = !isNew && backupKind === current.backupKind ? current.backupId : null;
-    let backupError = null;
-    if (backupKind) {
-        try {
-            backupId = (await backUp(repo, {kind: backupKind, id: backupId, name, thumbnail})).id;
-        } catch (e) {
-            // The commit is kept either way; the backup is tried again on the next save.
-            backupError = e;
-        }
-    }
+    const {backupId, backupError} = await backUpIfLinked(
+        repo,
+        {name, backupKind, backupId: !isNew && backupKind === current.backupKind ? current.backupId : null},
+        thumbnail
+    );
     return {
         current: {repoId, name, backupKind, backupId},
         branch: await currentBranch(repo),
@@ -190,7 +208,7 @@ const openStoredProject = async (vm, kind, info) => {
         if (diverged.includes(await currentBranch(repo))) {
             throw new BackupConflictError(
                 `"${info.name}" in ${describeBackup(kind)} and the copy in this browser both have changes the ` +
-                'other does not. Open the copy from "This browser" to keep working on it.'
+                'other does not. Open the copy from "This browser" and use Pull to merge the two.'
             );
         }
     } else {
@@ -268,6 +286,80 @@ const createProjectBranch = async (repoId, branch) => {
 };
 
 /**
+ * Bring changes into the current branch: first commit what the editor has, if asked, then run `merge`. When it
+ * changed the branch, load the result into the editor and back the repository up.
+ * @param {object} options - the project.
+ * @param {VirtualMachine} options.vm - the VM.
+ * @param {object} options.current - the project's repository (from Redux).
+ * @param {boolean} options.saveFirst - the editor has changes since the last commit.
+ * @param {function(ProjectRepo, MergeOptions): Promise<MergeResult>} merge - the merge to run.
+ * @param {?object} resolutions - which side to keep for each target both sides changed, by name.
+ * @returns {Promise<{status: string, conflicts: ?Array, branch: string, backupError: ?Error}>} what happened:
+ * `up-to-date`, `fast-forward`, `merged`, or `conflicts` (nothing was changed but the commit of the editor's
+ * changes).
+ */
+const runMerge = async ({vm, current, saveFirst}, merge, resolutions) => {
+    if (saveFirst) await saveProject({vm, current, name: current.name, message: SAVE_BEFORE_MERGE_MESSAGE});
+    const repo = await openRepo(current.repoId);
+    const result = await merge(repo, {author: AUTHOR, ...(resolutions && {resolutions})});
+    const branch = await currentBranch(repo);
+    if (result.status !== 'merged' && result.status !== 'fast-forward') {
+        return {status: result.status, conflicts: result.conflicts ?? null, branch, backupError: null};
+    }
+    await reloadProject(vm, result.sb3);
+    const {backupError} = await backUpIfLinked(repo, current, await repoThumbnail(current.repoId));
+    return {status: result.status, conflicts: null, branch, backupError};
+};
+
+/**
+ * Merge another branch into the current one (see `runMerge`).
+ * @param {object} project - `{vm, current, saveFirst}`, as for `runMerge`.
+ * @param {string} branch - the branch to merge in.
+ * @param {?object} [resolutions] - which side to keep for each target both sides changed.
+ * @returns {Promise<object>} what happened (see `runMerge`).
+ */
+const mergeProjectBranch = (project, branch, resolutions) =>
+    runMerge(project, (repo, options) => mergeBranch(repo, branch, options), resolutions);
+
+/**
+ * Take in the changes in the project's folder or Drive backup, merging them with this browser's (see `runMerge`).
+ * @param {object} project - `{vm, current, saveFirst}`, as for `runMerge`.
+ * @param {?object} [resolutions] - which side to keep for each target both sides changed.
+ * @returns {Promise<object>} what happened (see `runMerge`).
+ */
+const pullProjectFromBackup = (project, resolutions) => {
+    const {backupKind, backupId} = project.current;
+    const store = getProjectStores()[backupKind];
+    if (!store || !backupId) throw new Error(`pullProjectFromBackup: the project has no ${backupKind} backup`);
+    return runMerge(project, async (repo, options) =>
+        pullFromBundle(repo, new Uint8Array(await store.load(backupId)), options), resolutions);
+};
+
+/**
+ * Fetch the current branch from a GitHub/GitLab repository and merge it in (see `runMerge`).
+ * @param {object} project - `{vm, current, saveFirst}`, as for `runMerge`.
+ * @param {RemoteOptions} remote - the repository's URL, token and CORS proxy.
+ * @param {?object} [resolutions] - which side to keep for each target both sides changed.
+ * @returns {Promise<object>} what happened (see `runMerge`).
+ */
+const pullProjectFromRemote = (project, remote, resolutions) =>
+    runMerge(project, (repo, options) => pullFromRemote(repo, remote, options), resolutions);
+
+/**
+ * Delete a branch other than the current one, and back the repository up without it (otherwise opening the
+ * backup would bring it back).
+ * @param {object} current - the project's repository (from Redux).
+ * @param {string} branch - the branch.
+ * @returns {Promise<{backupError: ?Error}>} why the backup failed, if it did.
+ */
+const deleteProjectBranch = async (current, branch) => {
+    const repo = await openRepo(current.repoId);
+    await deleteBranch(repo, branch);
+    const {backupError} = await backUpIfLinked(repo, current, await repoThumbnail(current.repoId));
+    return {backupError};
+};
+
+/**
  * Stop backing up a repository (after its backup file was removed).
  * @param {string} repoId - the repository.
  * @returns {Promise<void>} resolves when the link is removed.
@@ -282,10 +374,14 @@ export {
     BackupConflictError,
     createProjectBranch,
     deleteBrowserProject,
+    deleteProjectBranch,
     listBrowserProjects,
+    mergeProjectBranch,
     openBrowserProject,
     openRepo,
     openStoredProject,
+    pullProjectFromBackup,
+    pullProjectFromRemote,
     repoThumbnail,
     saveProject,
     switchProjectBranch,
