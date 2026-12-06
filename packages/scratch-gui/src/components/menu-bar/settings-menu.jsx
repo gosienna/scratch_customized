@@ -39,8 +39,8 @@ const editorModesMap = editorModeItems([EDITOR_MODES.CUSTOM, EDITOR_MODES.TEXT, 
 const aiEditingMessages = defineMessages({
     off: {
         id: 'gui.customized.menuBar.aiEditing.off',
-        defaultMessage: 'Can look and test only',
-        description: 'AI helper setting: it may read and test-run the project but not change it'
+        defaultMessage: 'Can look, test and add comments',
+        description: 'AI helper setting: it may read and test-run the project and add comments, but not change it'
     },
     on: {
         id: 'gui.customized.menuBar.aiEditing.on',

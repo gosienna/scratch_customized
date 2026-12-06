@@ -412,13 +412,20 @@ describe('editing', () => {
     let canEdit = true
     const client = recordingClient(requests)
     const editor = codeEditor(vm)
-    const assistant = createAssistant({ vm, client, capture, editor: () => (canEdit ? editor : undefined) })
+    const assistant = createAssistant({
+      vm,
+      client,
+      capture,
+      editor: () => (canEdit ? editor : undefined),
+      commentEditor: () => editor,
+    })
     await assistant.send('Make the cat jump')
     canEdit = false
     await assistant.send('Never mind')
     const names = requests.map((request) => request.tools.map((tool) => tool.name))
     expect(names[0]).toEqual(expect.arrayContaining(['set_sprite_code', 'create_sprite', 'add_costume']))
     expect(names[1]).not.toContain('set_sprite_code')
+    expect(names[1]).toContain('add_comment')
     expect(requests[0].messages[0].content[0].text).toContain('Editing: on')
     expect(requests[1].messages[2].content[0].text).toContain('Editing: off')
   })
@@ -430,7 +437,7 @@ describe('editing', () => {
     const output = await runTool(
       'add_comment',
       { sprite: 'Cat', text: 'Counts to 5', block_id: script.id, x: null, y: null },
-      { vm, editor },
+      { vm, commentEditor: editor },
     )
     const result = JSON.parse(output.text) as { added: string; attachedTo: string }
     expect(result.attachedTo).toBe(script.id)
@@ -440,15 +447,33 @@ describe('editing', () => {
     expect(cat.blocks[script.id].comment).toBe(result.added)
   })
 
-  test('add_comment refuses an unknown block and is refused while editing is off', async () => {
+  test('add_comment refuses an unknown block', async () => {
     const vm = await loadVm()
     const input = { sprite: 'Cat', text: 'Hi', block_id: 'nope', x: null, y: null }
-    await expect(runTool('add_comment', input, { vm, editor: codeEditor(vm) })).rejects.toThrow(
+    await expect(runTool('add_comment', input, { vm, commentEditor: codeEditor(vm) })).rejects.toThrow(
       '"Cat" has no block with id "nope"',
     )
-    await expect(runTool('add_comment', { ...input, block_id: null }, { vm })).rejects.toThrow(
-      'Editing is turned off in Settings',
+  })
+
+  test('add_comment works while editing is off, when only a comment editor is given', async () => {
+    const vm = await loadVm()
+    const [script] = describeScripts(vm, 'Cat')
+    const output = await runTool(
+      'add_comment',
+      { sprite: 'Cat', text: 'Check the loop', block_id: script.id, x: null, y: null },
+      { vm, commentEditor: codeEditor(vm) },
     )
+    expect(JSON.parse(output.text)).toMatchObject({ sprite: 'Cat', attachedTo: script.id })
+    await expect(
+      runTool('set_sprite_code', { sprite: 'Cat', code: '' }, { vm, commentEditor: codeEditor(vm) }),
+    ).rejects.toThrow('Editing is turned off in Settings')
+  })
+
+  test('add_comment is refused when no comment editor is given', async () => {
+    const vm = await loadVm()
+    await expect(
+      runTool('add_comment', { sprite: 'Cat', text: 'Hi', block_id: null, x: null, y: null }, { vm }),
+    ).rejects.toThrow('Comments cannot be added to the project right now')
   })
 })
 

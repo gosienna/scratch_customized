@@ -6,7 +6,15 @@ import type Anthropic from '@anthropic-ai/sdk'
 import { type ConsoleCapture } from './console-capture'
 import { describeProject } from './project-summary'
 import { ASSISTANT_SYSTEM_PROMPT, turnContext } from './system-prompt'
-import { type EditorView, type ProjectEditor, runTool, type ToolContext, type ToolOutput, toolsFor } from './tools'
+import {
+  type CommentEditor,
+  type EditorView,
+  type ProjectEditor,
+  runTool,
+  type ToolContext,
+  type ToolOutput,
+  toolsFor,
+} from './tools'
 import type { AssistantVm } from './vm-types'
 
 /** The Claude models the learner can choose from; Haiku is the default. */
@@ -102,6 +110,8 @@ export interface AssistantOptions {
   renderCostume?: ToolContext['renderCostume']
   /** The editor to change the project with, or null while editing is off. Read on every message. */
   editor?: () => ProjectEditor | null | undefined
+  /** The editor to add comments with, which is available even while editing is off. Read on every message. */
+  commentEditor?: () => CommentEditor | null | undefined
   /** The editor's view, which the assistant can move to show the learner a sprite or a place in the code. */
   view?: () => EditorView | null | undefined
 }
@@ -125,6 +135,7 @@ export const createAssistant = (options: AssistantOptions): Assistant => {
     callbacks: AssistantCallbacks,
     signal: AbortSignal,
     editor: ProjectEditor | undefined,
+    commentEditor: CommentEditor | undefined,
   ) => {
     callbacks.onToolStart?.(call)
     let result: { ok: boolean } & ToolOutput
@@ -136,6 +147,7 @@ export const createAssistant = (options: AssistantOptions): Assistant => {
         runOptions: options.runOptions,
         renderCostume: options.renderCostume,
         editor,
+        commentEditor,
         view: options.view?.() ?? undefined,
       })
       result = { ok: true, ...output }
@@ -168,6 +180,7 @@ export const createAssistant = (options: AssistantOptions): Assistant => {
     const model = options.model?.() ?? ASSISTANT_MODEL
     // Turning editing on or off in Settings applies from the next message.
     const editor = options.editor?.() ?? undefined
+    const commentEditor = options.commentEditor?.() ?? undefined
     const context = turnContext({
       editingSprite: options.vm.editingTarget?.getName() ?? null,
       editorMode: options.editorMode?.() ?? 'custom',
@@ -193,7 +206,7 @@ export const createAssistant = (options: AssistantOptions): Assistant => {
             max_tokens: 64000,
             cache_control: { type: 'ephemeral' },
             system: ASSISTANT_SYSTEM_PROMPT,
-            tools: toolsFor(Boolean(editor), Boolean(options.view?.())),
+            tools: toolsFor(Boolean(editor), Boolean(options.view?.()), Boolean(commentEditor)),
             messages,
           },
           { signal },
@@ -217,7 +230,7 @@ export const createAssistant = (options: AssistantOptions): Assistant => {
         .map((block) => ({ id: block.id, name: block.name, input: (block.input ?? {}) as Record<string, unknown> }))
       // Every tool_use needs its result in the next message, even when the learner stopped the reply.
       const results = []
-      for (const call of calls) results.push(await runToolCall(call, callbacks, signal, editor))
+      for (const call of calls) results.push(await runToolCall(call, callbacks, signal, editor, commentEditor))
       messages.push({ role: 'user', content: results })
       if (signal.aborted) return { notice: 'aborted' }
     }

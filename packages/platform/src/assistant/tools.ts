@@ -11,15 +11,19 @@ const secondsProperty = {
   description: `How long to let it run, in seconds (${DEFAULT_RUN_SECONDS} is usually enough; at most ${MAX_RUN_SECONDS}). Scripts still running then are stopped.`,
 }
 
+/** Adds notes to the project. Given whether or not the learner has turned editing on. */
+export interface CommentEditor {
+  /** Add a comment to a sprite's workspace, attached to a block when blockId is given. Returns the comment's id. */
+  addComment: (sprite: string, comment: CommentRequest) => Promise<string>
+}
+
 /** Changes the project for the assistant; given only while the learner has turned editing on. */
-export interface ProjectEditor {
+export interface ProjectEditor extends CommentEditor {
   /** Replace all of a sprite's scripts with Python-style text. Throws TextSyntaxError for mistakes. */
   setSpriteCode: (sprite: string, code: string) => Promise<void>
   createSprite: (name: string, costume: { name: string; svg: string }) => Promise<void>
   /** Add a costume to a sprite, or a backdrop to "Stage", and switch to it. */
   addCostume: (sprite: string, costume: { name: string; svg: string }) => Promise<void>
-  /** Add a comment to a sprite's workspace, attached to a block when blockId is given. Returns the comment's id. */
-  addComment: (sprite: string, comment: CommentRequest) => Promise<string>
 }
 
 export interface CommentRequest {
@@ -102,6 +106,10 @@ export const EDIT_TOOLS: Anthropic.Tool[] = [
     },
     strict: true,
   },
+]
+
+/** Tools that add comments. Offered whether or not editing is on, since a comment leaves the project's behavior alone. */
+export const COMMENT_TOOLS: Anthropic.Tool[] = [
   {
     name: 'add_comment',
     description:
@@ -159,12 +167,17 @@ export const VIEW_TOOLS: Anthropic.Tool[] = [
 ]
 
 const EDIT_TOOL_NAMES = new Set(EDIT_TOOLS.map((tool) => tool.name))
+const COMMENT_TOOL_NAMES = new Set(COMMENT_TOOLS.map((tool) => tool.name))
 const VIEW_TOOL_NAMES = new Set(VIEW_TOOLS.map((tool) => tool.name))
 
-/** The tools to offer: the edit tools only while editing is on, the view tools only when there is a view. */
-export const toolsFor = (canEdit: boolean, canView = false): Anthropic.Tool[] => [
+/**
+ * The tools to offer: the edit tools only while editing is on, the comment tools only with a comment editor, and
+ * the view tools only when there is a view.
+ */
+export const toolsFor = (canEdit: boolean, canView = false, canComment = false): Anthropic.Tool[] => [
   ...ASSISTANT_TOOLS,
   ...(canView ? VIEW_TOOLS : []),
+  ...(canComment ? COMMENT_TOOLS : []),
   ...(canEdit ? EDIT_TOOLS : []),
 ]
 
@@ -266,6 +279,8 @@ export interface ToolContext {
   renderCostume?: CostumeRenderer
   /** Present only while the learner has turned editing on. */
   editor?: ProjectEditor
+  /** Present whenever comments can be added, whether or not editing is on. */
+  commentEditor?: CommentEditor
   /** The editor's view, when there is one to move (not in tests without a GUI). */
   view?: EditorView
 }
@@ -347,24 +362,31 @@ const runEditTool = async (
       const added = findTarget(vm, sprite).getCostumes().at(-1)
       return json({ added: added?.name ?? costume, sprite, costumes: target.getCostumes().map((c) => c.name) })
     }
-    case 'add_comment': {
-      const sprite = asString(input, 'sprite')
-      findTarget(vm, sprite)
-      const blockId = optionalString(input, 'block_id')
-      if (blockId) checkBlock(vm, sprite, blockId)
-      const x = optionalNumber(input, 'x')
-      const y = optionalNumber(input, 'y')
-      const id = await editor.addComment(sprite, {
-        text: asString(input, 'text'),
-        blockId,
-        ...(x === undefined ? {} : { x }),
-        ...(y === undefined ? {} : { y }),
-      })
-      return json({ added: id, sprite, attachedTo: blockId })
-    }
     default:
       throw new Error(`Unknown edit tool "${name}"`)
   }
+}
+
+const runCommentTool = async (
+  editor: CommentEditor,
+  name: string,
+  input: Record<string, unknown>,
+  vm: AssistantVm,
+): Promise<ToolOutput> => {
+  if (name !== 'add_comment') throw new Error(`Unknown comment tool "${name}"`)
+  const sprite = asString(input, 'sprite')
+  findTarget(vm, sprite)
+  const blockId = optionalString(input, 'block_id')
+  if (blockId) checkBlock(vm, sprite, blockId)
+  const x = optionalNumber(input, 'x')
+  const y = optionalNumber(input, 'y')
+  const id = await editor.addComment(sprite, {
+    text: asString(input, 'text'),
+    blockId,
+    ...(x === undefined ? {} : { x }),
+    ...(y === undefined ? {} : { y }),
+  })
+  return json({ added: id, sprite, attachedTo: blockId })
 }
 
 const runViewTool = async (
@@ -405,6 +427,10 @@ export const runTool = async (
   if (EDIT_TOOL_NAMES.has(name)) {
     if (!context.editor) throw new Error('Editing is turned off in Settings, so the project cannot be changed')
     return runEditTool(context.editor, name, input, vm)
+  }
+  if (COMMENT_TOOL_NAMES.has(name)) {
+    if (!context.commentEditor) throw new Error('Comments cannot be added to the project right now')
+    return runCommentTool(context.commentEditor, name, input, vm)
   }
   if (VIEW_TOOL_NAMES.has(name)) {
     if (!context.view) throw new Error('The editor view is not available, so it cannot be moved')

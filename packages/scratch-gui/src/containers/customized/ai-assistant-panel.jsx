@@ -486,6 +486,7 @@ const AiAssistantPanel = ({canEdit, editorMode, onActivateBlocksTab, onClose, on
             editorMode: () => editorModeRef.current,
             model: () => ASSISTANT_MODELS[modelRef.current],
             editor: () => (canEditRef.current ? editor : null),
+            commentEditor: () => editor,
             view: () => view
         }) : null;
         return () => assistantRef.current?.abort();
