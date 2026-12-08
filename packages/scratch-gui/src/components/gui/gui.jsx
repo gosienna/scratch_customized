@@ -52,6 +52,7 @@ import {ModalFocusProvider} from '../../contexts/modal-focus-context.jsx';
 import ProjectLibrary from '../../containers/customized/project-library.jsx';
 import TextCodePanel from '../../containers/customized/text-code-panel.jsx';
 import HistoryModal from '../../containers/customized/history-modal.jsx';
+import AiEditUnlockModal from '../../containers/customized/ai-edit-unlock-modal.jsx';
 import StageResizer from '../../containers/customized/stage-resizer.jsx';
 import AiAssistantPanel from '../../containers/customized/ai-assistant-panel.jsx';
 import {EDITOR_MODES} from '../../lib/customized/editor-mode.js';
@@ -341,6 +342,7 @@ const GUIComponent = props => {
                     {/* CUSTOM */}
                     <ProjectLibrary />
                     <HistoryModal />
+                    <AiEditUnlockModal />
                     {backdropLibraryVisible ? (
                         <BackdropLibrary
                             vm={vm}

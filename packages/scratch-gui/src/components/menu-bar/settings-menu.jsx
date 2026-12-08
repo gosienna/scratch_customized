@@ -18,7 +18,7 @@ import {setColorMode, setTheme} from '../../reducers/settings.js';
 // CUSTOM
 import {EDITOR_MODES} from '../../lib/customized/editor-mode.js';
 import {editorModeItems, switchEditorMode} from '../../lib/customized/switch-editor-mode.js';
-import {setAiAssistantCanEdit} from '../../reducers/ai-assistant.js';
+import {requestAiAssistantCanEdit, setAiAssistantCanEdit} from '../../reducers/ai-assistant.js';
 
 import menuBarStyles from './menu-bar.css';
 import styles from './settings-menu.css';
@@ -213,7 +213,8 @@ const mapDispatchToProps = dispatch => ({
         dispatch(setTheme(theme));
         persistTheme(theme);
     },
-    onChangeAiEditing: key => dispatch(setAiAssistantCanEdit(key === 'on')), // CUSTOM
+    // CUSTOM: turning editing on asks for the PIN first; turning it off does not.
+    onChangeAiEditing: key => dispatch(key === 'on' ? requestAiAssistantCanEdit() : setAiAssistantCanEdit(false)),
     dispatch
 });
 
@@ -224,6 +225,9 @@ const mergeProps = (stateProps, dispatchProps, ownProps) => {
         ...ownProps,
         ...state,
         ...dispatchers,
+        onChangeAiEditing: key => { // CUSTOM
+            if ((key === 'on') !== state.aiCanEdit) dispatchers.onChangeAiEditing(key);
+        },
         onChangeEditorMode: mode => {
             if (mode === state.activeEditorMode) return;
             switchEditorMode(vm, mode, dispatch).catch(error => {

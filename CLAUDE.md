@@ -29,7 +29,9 @@ editor-only feature needs a lowering, a raising rule, and a runtime that behaves
   localStorage), with a model picker in the panel (Haiku 5.5 default, Sonnet 5.5, Opus 5.5). It reads, test-runs and sees costumes, and can select a sprite and scroll the code area to a
   block (`lib/customized/ai-editor-view.js`); it adds comments at any time, and changes the project (code via `applyText`, new sprites, SVG
   costumes, `lib/customized/ai-project-editor.js`) only when Settings > AI helper is set to "Can also change
-  the project" (off by default).
+  the project" (off by default). Turning that on asks for a 6-digit PIN, chosen the first time
+  (`containers/customized/ai-edit-unlock-modal.jsx`; only its SHA-256 hash is kept, in localStorage
+  `scratchCustomized.aiAssistantPinHash`; removing that key resets the PIN and keeps projects).
 - Projects are Git repositories in the browser (LightningFS); Save = commit. `scratch-gui/src/lib/customized/
   project-repo.js` commits, backs up and opens projects; a `.sb3` is only ever made on export.
 - `packages/scratch-gui/src/{lib,containers}/customized/` and `reducers/{editor-mode,project-storage}.js`: the

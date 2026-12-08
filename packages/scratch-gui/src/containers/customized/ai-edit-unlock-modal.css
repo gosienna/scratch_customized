@@ -1,0 +1,51 @@
+@import "../../css/colors.css";
+
+.modal {
+    width: 26rem;
+}
+
+.body {
+    background: $ui-white;
+    padding: 1rem 1.5rem 1.5rem;
+    font-size: 0.85rem;
+}
+
+.field {
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+    margin-bottom: 0.75rem;
+}
+
+.pin {
+    padding: 0.4rem;
+    border: 1px solid $ui-black-transparent;
+    border-radius: 0.25rem;
+    font-size: 1rem;
+    letter-spacing: 0.3rem;
+}
+
+.error {
+    color: $error-primary;
+    margin-bottom: 0.75rem;
+}
+
+.buttons {
+    display: flex;
+    justify-content: flex-end;
+    gap: 0.5rem;
+}
+
+.primary {
+    padding: 0.45rem 1rem;
+    border: none;
+    border-radius: 0.5rem;
+    background: $looks-secondary;
+    color: $ui-white;
+    font-weight: bold;
+    cursor: pointer;
+}
+
+.primary:disabled {
+    opacity: 0.5;
+}
