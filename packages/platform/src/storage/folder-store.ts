@@ -83,6 +83,16 @@ export const createFolderStore = (
     if (thumbnails) await unlessMissing(() => thumbnails.removeEntry(thumbnailName(fileName)))
   }
 
+  /** A bundle file name for a new project that no file in the folder has yet (`Name (2)` and so on). */
+  const freeFileName = async (handle: DirectoryHandle, name: string): Promise<string> => {
+    const taken = new Set<string>()
+    for await (const entry of handle.values()) taken.add(entry.name)
+    for (let n = 1; ; n++) {
+      const fileName = fileNameFor(n === 1 ? name : `${name} (${n})`)
+      if (!taken.has(fileName)) return fileName
+    }
+  }
+
   const chooseFolder = async () => {
     if (!showDirectoryPicker) throw new Error('This browser cannot open folders; use Chrome or Edge')
     const chosen = await showDirectoryPicker({ id: 'scratch-customized-projects', mode: 'readwrite' })
@@ -127,7 +137,7 @@ export const createFolderStore = (
     },
     save: async (name, data, { id, thumbnail } = {}) => {
       const handle = await directory()
-      const fileName = id ?? fileNameFor(name)
+      const fileName = id ?? (await freeFileName(handle, name))
       const writable = await (await handle.getFileHandle(fileName, { create: true })).createWritable()
       await writable.write(data)
       await writable.close()

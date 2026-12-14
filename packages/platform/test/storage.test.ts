@@ -166,6 +166,25 @@ describe('folder store', () => {
     expect(folders.get('.thumbnails')?.files.size).toBe(0)
   })
 
+  test('saves a new project beside a file of the same name instead of replacing it', async () => {
+    const { directory, files } = fakeDirectory()
+    const store = createFolderStore({ savedDirectory: () => Promise.resolve(directory) })
+    const first = await store.save('Game', bytes(1))
+    const second = await store.save('Game', bytes(2))
+    const third = await store.save('Game', bytes(3))
+    expect([first.id, second.id, third.id]).toEqual([
+      'Game.scratch.bundle',
+      'Game (2).scratch.bundle',
+      'Game (3).scratch.bundle',
+    ])
+    expect(second.name).toBe('Game (2)')
+    expect(new Uint8Array(await store.load(first.id))).toEqual(bytes(1))
+    // Saving with an id replaces that file.
+    await store.save('Game', bytes(4), { id: first.id })
+    expect(new Uint8Array(await store.load(first.id))).toEqual(bytes(4))
+    expect(files.size).toBe(3)
+  })
+
   test('chooses a different folder on request', async () => {
     const { directory } = fakeDirectory()
     const showDirectoryPicker = vi.fn(() => Promise.resolve(directory))
