@@ -46,6 +46,20 @@ export interface ProjectStore {
   remove: (id: string) => Promise<void>
 }
 
+/**
+ * The store could reach the project before but needs the user again: a folder whose permission the browser dropped
+ * (after a reload), or a Google sign-in that ran out or was revoked. `connect()`, called from a click, fixes it.
+ */
+export class NeedsReconnectError extends Error {
+  readonly kind: StoreKind
+
+  constructor(kind: StoreKind, message: string) {
+    super(message)
+    this.name = 'NeedsReconnectError'
+    this.kind = kind
+  }
+}
+
 export interface SaveOptions {
   id?: string
   thumbnail?: Blob

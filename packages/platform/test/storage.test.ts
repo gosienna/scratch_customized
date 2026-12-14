@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, test, vi } from 'vitest'
 import { createDriveStore, parseDriveFolderId } from '../src/storage/drive-store'
 import { createFolderStore, type DirectoryHandle, type FileHandle } from '../src/storage/folder-store'
 import { legacyBrowserProjects, openDatabase, resetDatabaseConnection } from '../src/storage/indexeddb-store'
-import { fileNameFor, formatOf, projectNameFor } from '../src/storage/types'
+import { fileNameFor, formatOf, NeedsReconnectError, projectNameFor } from '../src/storage/types'
 
 const bytes = (...values: number[]) => new Uint8Array(values)
 
@@ -203,6 +203,8 @@ describe('folder store', () => {
     })
     expect(await store.isConnected()).toBe(false)
     await expect(store.list()).rejects.toThrow('Permission to use the folder "My Projects" is needed again')
+    await expect(store.save('Game', bytes(1))).rejects.toMatchObject({ name: 'NeedsReconnectError', kind: 'folder' })
+    await expect(store.list()).rejects.toBeInstanceOf(NeedsReconnectError)
   })
 
   test('is unsupported without the File System Access API', () => {
@@ -394,5 +396,21 @@ describe('Google Drive store', () => {
     })
     await store.connect()
     await expect(store.linkFolder('folder1234')).rejects.toThrow('Google Drive request failed (403): quota exceeded')
+  })
+
+  test('needs signing in again when the sign-in has run out or was revoked', async () => {
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(new Response('expired', { status: 401 }))
+    const getToken = vi.fn((interactive: boolean) =>
+      interactive
+        ? Promise.resolve({ token: 't', expiresAt: Date.now() + 3_600_000 })
+        : Promise.reject(new Error('Not signed in to Google Drive')),
+    )
+    const store = createDriveStore({ getToken, fetch: fetchMock })
+    // Never signed in in this page.
+    await expect(store.linkFolder('folder1234')).rejects.toMatchObject({ name: 'NeedsReconnectError', kind: 'drive' })
+    // Signed in, but Google no longer accepts the token.
+    await store.connect()
+    await expect(store.linkFolder('folder1234')).rejects.toBeInstanceOf(NeedsReconnectError)
+    expect(await store.isConnected()).toBe(false)
   })
 })

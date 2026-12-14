@@ -10,6 +10,7 @@ import { getSetting, setSetting } from './indexeddb-store'
 import {
   BUNDLE_EXTENSION,
   BUNDLE_MIME_TYPE,
+  NeedsReconnectError,
   type ProjectInfo,
   type ProjectStore,
   SB3_MIME_TYPE,
@@ -194,7 +195,9 @@ export const createDriveStore = (options: { getToken: TokenProvider; fetch?: typ
       },
       (error: unknown) => {
         refreshing = undefined
-        throw error
+        // Tokens are only handed out from a click, so a refresh here means the user must sign in again.
+        console.warn('Google Drive: no token without signing in', error)
+        throw new NeedsReconnectError('drive', 'Sign in to Google Drive again')
       },
     )
     return refreshing.then((fresh) => fresh.token)
@@ -208,7 +211,10 @@ export const createDriveStore = (options: { getToken: TokenProvider; fetch?: typ
         Authorization: `Bearer ${await currentToken()}`,
       },
     })
-    if (response.status === 401) token = undefined
+    if (response.status === 401) {
+      token = undefined
+      throw new NeedsReconnectError('drive', 'Your Google sign-in has run out; sign in to Google Drive again')
+    }
     if (!response.ok) throw new Error(`Google Drive request failed (${response.status}): ${await response.text()}`)
     return response
   }

@@ -6,7 +6,14 @@
  */
 import { bundleToken } from '../vcs/bundle'
 import { getSetting, setSetting } from './indexeddb-store'
-import { fileNameFor, formatOf, type ProjectInfo, type ProjectStore, projectNameFor } from './types'
+import {
+  fileNameFor,
+  formatOf,
+  NeedsReconnectError,
+  type ProjectInfo,
+  type ProjectStore,
+  projectNameFor,
+} from './types'
 
 /** Parts of the File System Access API that TypeScript's DOM types do not include yet. */
 interface PermissionDescriptor {
@@ -58,7 +65,7 @@ export const createFolderStore = (
     const handle = await savedDirectory()
     if (!handle) throw new Error('No folder chosen yet')
     if ((await handle.queryPermission(READ_WRITE)) !== 'granted') {
-      throw new Error(`Permission to use the folder "${handle.name}" is needed again`)
+      throw new NeedsReconnectError('folder', `Permission to use the folder "${handle.name}" is needed again`)
     }
     return handle
   }
