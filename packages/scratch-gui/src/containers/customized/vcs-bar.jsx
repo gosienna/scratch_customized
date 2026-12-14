@@ -1,18 +1,20 @@
-// CUSTOM: the menu bar's branch chip and Commit button. Committing saves a version to the project's Git repository
-// in this browser, then backs the repository up to its folder or Google Drive file, if it has one.
+// CUSTOM: the menu bar's branch chip and Commit button. The project is auto-saved in this browser as it changes
+// (lib/customized/autosave.js, started here); committing names that state as a version and backs the repository up
+// to its folder and/or Google Drive file (lib/customized/save-flows.js).
 import PropTypes from 'prop-types';
 import React, {useCallback, useEffect, useRef, useState} from 'react';
 import {defineMessages, useIntl} from 'react-intl';
-import {connect} from 'react-redux';
+import {connect, useStore} from 'react-redux';
 import {listBranches} from '@scratch-customized/platform';
 
 import VcsBar from '../../components/customized/vcs-bar.jsx';
+import {startAutosave} from '../../lib/customized/autosave';
 import {
     createProjectBranch,
     openRepo,
-    saveProject,
     switchProjectBranch
 } from '../../lib/customized/project-repo';
+import {commitCurrentProject, readyToLeave} from '../../lib/customized/save-flows';
 import log from '../../lib/log';
 import {
     closeProjectStorage,
@@ -23,51 +25,25 @@ import {
 import {setProjectUnchanged} from '../../reducers/project-changed';
 
 const messages = defineMessages({
-    committed: {
-        id: 'gui.customized.vcs.committed',
-        defaultMessage: 'Committed to {branch}',
-        description: 'Status after a commit'
-    },
-    committedBackedUp: {
-        id: 'gui.customized.vcs.committedBackedUp',
-        defaultMessage: 'Committed to {branch} · backed up to {place}',
-        description: 'Status after a commit that was also uploaded to the project\'s backup'
-    },
-    nothingToCommit: {
-        id: 'gui.customized.vcs.nothingToCommit',
-        defaultMessage: 'No changes since the last commit',
-        description: 'Status after Commit when nothing changed'
-    },
-    notBackedUp: {
-        id: 'gui.customized.vcs.notBackedUp',
-        defaultMessage: 'Committed to {branch}, but not backed up: {error}',
-        description: 'Status when the commit worked and the upload to a folder or Drive did not'
-    },
     failed: {
         id: 'gui.customized.vcs.failed',
         defaultMessage: 'Could not commit: {error}',
         description: 'Status when a commit failed'
     },
-    drive: {id: 'gui.customized.vcs.drivePlace', defaultMessage: 'Google Drive', description: 'Backup place'},
-    folder: {id: 'gui.customized.vcs.folderPlace', defaultMessage: 'the folder', description: 'Backup place'},
     newBranchPrompt: {
         id: 'gui.customized.vcs.newBranchPrompt',
         defaultMessage: 'Name of the new branch (it starts from the latest commit; your next commit goes to it):',
         description: 'Prompt for a new branch name'
-    },
-    confirmSwitch: {
-        id: 'gui.customized.vcs.confirmSwitch',
-        defaultMessage: 'Switch to "{branch}"? Changes since the last commit will be lost.',
-        description: 'Confirm switching branch with uncommitted changes'
     }
 });
 
 const VcsBarContainer = ({
+    autosaved,
+    autosavedAt,
     branch,
     committing,
     current,
     projectChanged,
-    projectTitle,
     status,
     vm,
     onCloseCommit,
@@ -77,13 +53,16 @@ const VcsBarContainer = ({
     onStored
 }) => {
     const intl = useIntl();
+    const store = useStore();
     const [menuOpen, setMenuOpen] = useState(false);
     const [branches, setBranches] = useState([]);
     const [commitMessage, setCommitMessage] = useState('');
     const [busy, setBusy] = useState(false);
     const rootRef = useRef(null);
 
-    const canCommit = !current || projectChanged;
+    const canCommit = !current || projectChanged || autosaved;
+
+    useEffect(() => startAutosave(store), [store]);
 
     // Success messages fade after a while; errors stay until the next action.
     useEffect(() => {
@@ -147,13 +126,14 @@ const VcsBarContainer = ({
         const name = event.currentTarget.dataset.branch;
         setMenuOpen(false);
         if (!current || name === branch) return;
-        const question = intl.formatMessage(messages.confirmSwitch, {branch: name});
-        if (projectChanged && !confirm(question)) return; // eslint-disable-line no-alert
         run(async () => {
-            await switchProjectBranch(vm, current.repoId, name);
-            onStored(current, name, true);
+            if (!await readyToLeave(store, intl)) return;
+            // Committing may have started the repository, so read it again.
+            const now = store.getState().scratchGui.projectStorage.current;
+            const endsInAutosave = await switchProjectBranch(vm, now.repoId, name);
+            onStored(now, name, true, endsInAutosave);
         });
-    }, [current, branch, projectChanged, vm, onStored]);
+    }, [current, branch, vm, onStored, store, intl]);
 
     const handleNewBranchClick = useCallback(() => {
         setMenuOpen(false);
@@ -181,38 +161,23 @@ const VcsBarContainer = ({
 
     const handleCommitSubmit = useCallback(event => {
         event.preventDefault();
-        run(async () => {
-            const result = await saveProject({vm, current, name: projectTitle, message: commitMessage});
-            onStored(result.current, result.branch, true);
-            onCloseCommit();
-            setCommitMessage('');
-            const values = {branch: result.branch};
-            if (result.backupError) {
-                onStatus({
-                    message: intl.formatMessage(messages.notBackedUp, {...values, error: result.backupError.message}),
-                    error: true
-                });
-            } else if (!result.committed) {
-                onStatus({message: intl.formatMessage(messages.nothingToCommit), error: false});
-            } else if (result.current.backupKind) {
-                const place = intl.formatMessage(messages[result.current.backupKind]);
-                onStatus({message: intl.formatMessage(messages.committedBackedUp, {...values, place}), error: false});
-            } else {
-                onStatus({message: intl.formatMessage(messages.committed, values), error: false});
-            }
-        });
-    }, [vm, current, projectTitle, commitMessage, onStored, onCloseCommit, onStatus]);
+        const message = commitMessage;
+        onCloseCommit();
+        setCommitMessage('');
+        run(() => commitCurrentProject(store, intl, message));
+    }, [commitMessage, onCloseCommit, store, intl]);
 
     return (
         <div ref={rootRef}>
             <VcsBar
+                autosavedAt={autosaved ? autosavedAt : null}
                 branch={branch}
                 branches={branches}
                 busy={busy}
                 canCommit={canCommit}
                 commitMessage={commitMessage}
                 committing={committing}
-                hasChanges={projectChanged}
+                hasChanges={projectChanged || autosaved}
                 menuOpen={menuOpen}
                 saved={Boolean(current)}
                 status={status}
@@ -230,11 +195,12 @@ const VcsBarContainer = ({
 };
 
 VcsBarContainer.propTypes = {
+    autosaved: PropTypes.bool,
+    autosavedAt: PropTypes.number,
     branch: PropTypes.string,
     committing: PropTypes.bool,
-    current: PropTypes.shape({repoId: PropTypes.string, backupKind: PropTypes.string}),
+    current: PropTypes.shape({repoId: PropTypes.string, backups: PropTypes.object}),
     projectChanged: PropTypes.bool,
-    projectTitle: PropTypes.string.isRequired,
     status: PropTypes.shape({message: PropTypes.string, error: PropTypes.bool}),
     vm: PropTypes.shape({saveProjectSb3: PropTypes.func}).isRequired,
     onCloseCommit: PropTypes.func.isRequired,
@@ -245,11 +211,12 @@ VcsBarContainer.propTypes = {
 };
 
 const mapStateToProps = state => ({
+    autosaved: state.scratchGui.projectStorage.autosaved,
+    autosavedAt: state.scratchGui.projectStorage.autosavedAt,
     branch: state.scratchGui.projectStorage.branch,
     committing: state.scratchGui.projectStorage.dialog === 'commit',
     current: state.scratchGui.projectStorage.current,
     projectChanged: state.scratchGui.projectChanged,
-    projectTitle: state.scratchGui.projectTitle || 'Project',
     status: state.scratchGui.projectStorage.vcsStatus,
     vm: state.scratchGui.vm
 });
@@ -263,9 +230,10 @@ const mapDispatchToProps = dispatch => ({
      * @param {object} current - the project's repository.
      * @param {string} branch - its current branch.
      * @param {boolean} loaded - the editor now matches that branch's latest commit.
+     * @param {boolean} [autosaved] - that commit is an auto-save no commit has named yet.
      */
-    onStored: (current, branch, loaded) => {
-        dispatch(setStoredProject(current, branch));
+    onStored: (current, branch, loaded, autosaved = false) => {
+        dispatch(setStoredProject(current, branch, autosaved));
         if (loaded) dispatch(setProjectUnchanged());
     }
 });

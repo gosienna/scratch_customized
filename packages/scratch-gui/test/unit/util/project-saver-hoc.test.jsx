@@ -21,6 +21,7 @@ describe('projectSaverHOC', () => {
                 config: legacyConfig,
                 projectChanged: false,
                 projectState: {},
+                projectStorage: {autosaved: false}, // CUSTOM
                 projectTitle: 'Scratch Project',
                 timeout: {
                     autoSaveTimeoutId: null

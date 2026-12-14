@@ -3,8 +3,9 @@ import React from 'react';
 import PropTypes from 'prop-types';
 import {defineMessages, injectIntl} from 'react-intl';
 import intlShape from './intlShape';
-import {connect} from 'react-redux';
+import {connect, ReactReduxContext} from 'react-redux'; // CUSTOM: ReactReduxContext
 import log from '../lib/log';
+import {readyToLeave} from './customized/save-flows'; // CUSTOM
 import sharedMessages from './shared-messages';
 
 import {
@@ -87,32 +88,28 @@ const SBFileUploaderHOC = function (WrappedComponent) {
         handleChange (e) {
             const {
                 intl,
-                isShowingWithoutId,
-                loadingState,
-                projectChanged,
-                userOwnsProject
+                loadingState
             } = this.props;
             const thisFileInput = e.target;
             if (thisFileInput.files) { // Don't attempt to load if no file was selected
                 this.fileToUpload = thisFileInput.files[0];
 
-                // If user owns the project, or user has changed the project,
-                // we must confirm with the user that they really intend to
-                // replace it. (If they don't own the project and haven't
-                // changed it, no need to confirm.)
-                let uploadAllowed = true;
-                if (userOwnsProject || (projectChanged && isShowingWithoutId)) {
-                    uploadAllowed = confirm( // eslint-disable-line no-alert
-                        intl.formatMessage(sharedMessages.replaceProjectWarning)
-                    );
-                }
-                if (uploadAllowed) {
-                    // cues step 4
-                    this.props.requestProjectUpload(loadingState);
-                } else {
-                    // skips ahead to step 7
-                    this.removeFileObjects();
-                }
+                // CUSTOM: the work in progress is auto-saved; offer to commit it before the file replaces it.
+                readyToLeave(this.context.store, intl).then(
+                    uploadAllowed => {
+                        if (uploadAllowed) {
+                            // cues step 4
+                            this.props.requestProjectUpload(loadingState);
+                        } else {
+                            // skips ahead to step 7
+                            this.removeFileObjects();
+                        }
+                    },
+                    error => {
+                        log.warn('SBFileUploader: could not save before loading a file', error);
+                        this.removeFileObjects();
+                    }
+                );
             }
         }
         // step 4 is below, in mapDispatchToProps
@@ -197,6 +194,9 @@ const SBFileUploaderHOC = function (WrappedComponent) {
             );
         }
     }
+
+    // CUSTOM: the Redux store, for readyToLeave.
+    SBFileUploaderComponent.contextType = ReactReduxContext;
 
     SBFileUploaderComponent.propTypes = {
         canSave: PropTypes.bool,

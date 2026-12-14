@@ -2,10 +2,13 @@
 import reducer, {
     closeProjectStorage,
     openProjectStorage,
+    hideStoragePrompt,
     projectStorageInitialState,
+    setAutosaved,
     setLastStoreKind,
     setStoredProject,
-    setVcsStatus
+    setVcsStatus,
+    showStoragePrompt
 } from '../../../src/reducers/project-storage';
 
 test('opens and closes the My Projects page', () => {
@@ -21,7 +24,7 @@ test('remembers the last store shown, also in localStorage', () => {
 });
 
 test('keeps the current repository and its branch, and forgets them for a different project', () => {
-    const current = {repoId: 'r1', name: 'Game', backupKind: 'drive', backupId: 'f1'};
+    const current = {repoId: 'r1', name: 'Game', backups: {drive: 'f1'}};
     let state = reducer(projectStorageInitialState, setVcsStatus({message: 'old', error: false}));
     state = reducer(state, setStoredProject(current, 'main'));
     expect(state).toMatchObject({current, branch: 'main', vcsStatus: null});
@@ -36,4 +39,22 @@ test('keeps the current repository and its branch, and forgets them for a differ
     ]) {
         expect(reducer(state, {type})).toMatchObject({current: null, branch: null, vcsStatus: null});
     }
+});
+
+test('records auto-saves until a commit or another project', () => {
+    const current = {repoId: 'r1', name: 'Game', backups: {}};
+    let state = reducer(projectStorageInitialState, setAutosaved(current, 'main', 1234));
+    expect(state).toMatchObject({current, branch: 'main', autosaved: true, autosavedAt: 1234});
+    state = reducer(state, setStoredProject(current, 'main'));
+    expect(state).toMatchObject({autosaved: false, autosavedAt: null});
+    state = reducer(state, setStoredProject(current, 'main', true));
+    expect(state.autosaved).toBe(true);
+    expect(reducer(state, {type: 'scratch-gui/project-state/START_FETCHING_NEW'}).autosaved).toBe(false);
+});
+
+test('shows one question at a time and hides only that one', () => {
+    let state = reducer(projectStorageInitialState, showStoragePrompt({id: 1, type: 'backup', props: {}}));
+    state = reducer(state, showStoragePrompt({id: 2, type: 'commitBeforeLeave', props: {}}));
+    expect(reducer(state, hideStoragePrompt(1)).prompt).toMatchObject({id: 2});
+    expect(reducer(state, hideStoragePrompt(2)).prompt).toBeNull();
 });

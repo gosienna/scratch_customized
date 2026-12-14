@@ -1,0 +1,123 @@
+@import "../../css/colors.css";
+
+.modal {
+    width: 32rem;
+}
+
+.body {
+    background: $ui-white;
+    padding: 1rem 1.5rem 1.5rem;
+    font-size: 0.85rem;
+    line-height: 1.4;
+}
+
+.body p {
+    margin: 0 0 0.75rem;
+}
+
+.field {
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+    margin-bottom: 0.75rem;
+}
+
+.field input,
+.linkForm input {
+    padding: 0.4rem;
+    border: 1px solid $ui-black-transparent;
+    border-radius: 0.25rem;
+    font-size: 0.85rem;
+}
+
+.places,
+.conflicts {
+    list-style: none;
+    margin: 0 0 0.75rem;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 0.5rem;
+}
+
+.place {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    padding: 0.5rem 0.75rem;
+    border: 1px solid $ui-black-transparent;
+    border-radius: 0.5rem;
+}
+
+.placeName {
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+    font-weight: bold;
+}
+
+.hint {
+    font-weight: normal;
+    color: $text-primary-transparent;
+}
+
+.linkForm {
+    flex-basis: 100%;
+    display: flex;
+    flex-direction: column;
+    gap: 0.4rem;
+}
+
+.linkButtons {
+    display: flex;
+    gap: 0.5rem;
+}
+
+.conflicts li {
+    display: flex;
+    flex-direction: column;
+    gap: 0.2rem;
+}
+
+.choice {
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+    margin-left: 0.5rem;
+}
+
+.error {
+    color: $error-primary;
+    margin-bottom: 0.75rem;
+}
+
+.buttons {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 0.5rem;
+}
+
+.primary {
+    padding: 0.45rem 1rem;
+    border: none;
+    border-radius: 0.5rem;
+    background: $looks-secondary;
+    color: $ui-white;
+    font-weight: bold;
+    cursor: pointer;
+}
+
+.primary:disabled {
+    opacity: 0.5;
+}
+
+.linkButton {
+    margin-right: auto;
+    border: none;
+    background: none;
+    color: $looks-secondary;
+    cursor: pointer;
+}

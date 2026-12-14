@@ -3,7 +3,7 @@
 import PropTypes from 'prop-types';
 import React, {useCallback, useEffect, useRef, useState} from 'react';
 import {defineMessages, useIntl} from 'react-intl';
-import {connect} from 'react-redux';
+import {connect, useStore} from 'react-redux';
 import {
     currentBranch,
     diffVersions,
@@ -20,9 +20,9 @@ import {reloadProject} from '../../lib/customized/reload-project';
 import {
     createProjectBranch,
     openRepo,
-    saveProject,
     switchProjectBranch
 } from '../../lib/customized/project-repo';
+import {commitCurrentProject, readyToLeave} from '../../lib/customized/save-flows';
 import {closeProjectStorage, setStoredProject} from '../../reducers/project-storage';
 import {setProjectChanged, setProjectUnchanged} from '../../reducers/project-changed';
 import {setProjectTitle} from '../../reducers/project-title';
@@ -42,12 +42,6 @@ const messages = defineMessages({
     },
     message: {id: 'gui.customized.history.message', defaultMessage: 'What did you change?', description: 'Label'},
     save: {id: 'gui.customized.history.save', defaultMessage: 'Save version', description: 'Button'},
-    nothingChanged: {
-        id: 'gui.customized.history.nothingChanged',
-        defaultMessage: 'Nothing changed since the last version.',
-        description: 'Status'
-    },
-    saved: {id: 'gui.customized.history.saved', defaultMessage: 'Version saved.', description: 'Status'},
     none: {id: 'gui.customized.history.none', defaultMessage: 'No versions yet.', description: 'Empty list'},
     changes: {id: 'gui.customized.history.changes', defaultMessage: 'Changes', description: 'Button'},
     restore: {id: 'gui.customized.history.restore', defaultMessage: 'Open this version', description: 'Button'},
@@ -60,21 +54,6 @@ const messages = defineMessages({
         id: 'gui.customized.history.notSaved',
         defaultMessage: 'This project has no versions yet. Save one to start its history.',
         description: 'Shown in the history dialog before the first commit'
-    },
-    savedNotBackedUp: {
-        id: 'gui.customized.history.savedNotBackedUp',
-        defaultMessage: 'Version saved in this browser, but not backed up: {error}',
-        description: 'Status when the commit worked and the upload to a folder or Drive did not'
-    },
-    confirmRestore: {
-        id: 'gui.customized.history.confirmRestore',
-        defaultMessage: 'Open this version? Changes since the last saved version will be lost.',
-        description: 'Confirm'
-    },
-    confirmSwitch: {
-        id: 'gui.customized.history.confirmSwitch',
-        defaultMessage: 'Switch branch? Changes since the last saved version will be lost.',
-        description: 'Confirm'
     },
     noScriptChanges: {
         id: 'gui.customized.history.noScriptChanges',
@@ -162,8 +141,9 @@ const useCallbackRef = handler => {
     return useCallback((...args) => ref.current(...args), []);
 };
 
-const HistoryModal = ({current, projectTitle, projectChanged, vm, onClose, onProjectChanged, onStored}) => {
+const HistoryModal = ({current, projectTitle, vm, onClose, onProjectChanged, onStored}) => {
     const intl = useIntl();
+    const store = useStore();
     const [repo, setRepo] = useState(null);
     const [branch, setBranch] = useState('main');
     const [branches, setBranches] = useState([]);
@@ -208,13 +188,11 @@ const HistoryModal = ({current, projectTitle, projectChanged, vm, onClose, onPro
     };
 
     const handleSave = useCallbackRef(() => run(async () => {
-        const result = await saveProject({vm, current, name: projectTitle, message});
-        onStored(result.current, result.branch);
-        if (result.backupError) {
-            setError(intl.formatMessage(messages.savedNotBackedUp, {error: result.backupError.message}));
-        } else {
-            setStatus(intl.formatMessage(result.committed ? messages.saved : messages.nothingChanged));
-        }
+        await commitCurrentProject(store, intl, message);
+        // The commit's outcome is also shown beside the Commit button.
+        const outcome = store.getState().scratchGui.projectStorage.vcsStatus;
+        if (outcome?.error) setError(outcome.message);
+        else if (outcome) setStatus(outcome.message);
         setMessage('');
         // The first save makes the repository, which the effect above then opens.
         if (repo) await refresh(repo);
@@ -237,10 +215,9 @@ const HistoryModal = ({current, projectTitle, projectChanged, vm, onClose, onPro
     }));
 
     const handleRestore = useCallbackRef(event => {
-        const question = intl.formatMessage(messages.confirmRestore);
-        if (projectChanged && !confirm(question)) return; // eslint-disable-line no-alert
         const version = versions[versionIndex(event)];
         run(async () => {
+            if (!await readyToLeave(store, intl)) return;
             await reloadProject(vm, await readVersion(repo, version.oid));
             // The editor now differs from the latest version, until it is saved again.
             onProjectChanged();
@@ -256,11 +233,10 @@ const HistoryModal = ({current, projectTitle, projectChanged, vm, onClose, onPro
 
     const handleBranchChange = useCallbackRef(event => {
         const name = event.target.value;
-        const question = intl.formatMessage(messages.confirmSwitch);
-        if (projectChanged && !confirm(question)) return; // eslint-disable-line no-alert
         run(async () => {
-            await switchProjectBranch(vm, repoId, name);
-            onStored(current, name, true);
+            if (!await readyToLeave(store, intl)) return;
+            const endsInAutosave = await switchProjectBranch(vm, repoId, name);
+            onStored(current, name, true, endsInAutosave);
             await refresh(repo);
         });
     });
@@ -420,7 +396,6 @@ const HistoryModal = ({current, projectTitle, projectChanged, vm, onClose, onPro
 HistoryModal.propTypes = {
     current: PropTypes.shape({repoId: PropTypes.string}),
     projectTitle: PropTypes.string.isRequired,
-    projectChanged: PropTypes.bool,
     vm: PropTypes.shape({saveProjectSb3: PropTypes.func}).isRequired,
     onClose: PropTypes.func.isRequired,
     onProjectChanged: PropTypes.func.isRequired,
@@ -435,7 +410,6 @@ const mapStateToProps = state => ({
     open: state.scratchGui.projectStorage.dialog === 'history',
     current: state.scratchGui.projectStorage.current,
     projectTitle: state.scratchGui.projectTitle || 'Project',
-    projectChanged: state.scratchGui.projectChanged,
     vm: state.scratchGui.vm
 });
 
@@ -446,9 +420,10 @@ const mapDispatchToProps = dispatch => ({
      * @param {object} current - the project's repository.
      * @param {string} branch - its current branch.
      * @param {boolean} [loaded] - the editor now shows that branch's latest version.
+     * @param {boolean} [autosaved] - that version is an auto-save no commit has named yet.
      */
-    onStored: (current, branch, loaded = false) => {
-        dispatch(setStoredProject(current, branch));
+    onStored: (current, branch, loaded = false, autosaved = false) => {
+        dispatch(setStoredProject(current, branch, autosaved));
         dispatch(setProjectTitle(current.name));
         if (loaded) dispatch(setProjectUnchanged());
     }

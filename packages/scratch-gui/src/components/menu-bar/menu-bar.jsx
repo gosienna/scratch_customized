@@ -1,5 +1,5 @@
 import classNames from 'classnames';
-import {connect} from 'react-redux';
+import {connect, ReactReduxContext} from 'react-redux'; // CUSTOM: ReactReduxContext
 import {compose} from 'redux';
 import {defineMessages, FormattedMessage, injectIntl} from 'react-intl';
 import intlShape from '../../lib/intlShape.js';
@@ -74,6 +74,7 @@ import VcsBar from '../../containers/customized/vcs-bar.jsx'; // CUSTOM
 import {getProjectStores} from '../../lib/customized/project-stores'; // CUSTOM
 import {signInToGoogle} from '../../lib/customized/google-account'; // CUSTOM
 import log from '../../lib/log'; // CUSTOM
+import {readyToLeave} from '../../lib/customized/save-flows'; // CUSTOM
 
 const ariaMessages = defineMessages({
     tutorials: {
@@ -184,17 +185,13 @@ class MenuBar extends React.Component {
         this.props.onSignInToGoogle().catch(e => log.warn('MenuBar: Google sign-in was not completed', e));
     }
     handleClickNew () {
-        // if the project is dirty, and user owns the project, we will autosave.
-        // but if they are not logged in and can't save, user should consider
-        // downloading or logging in first.
-        // Note that if user is logged in and editing someone else's project,
-        // they'll lose their work.
-        const readyToReplaceProject = this.props.confirmReadyToReplaceProject(
-            this.props.intl.formatMessage(sharedMessages.replaceProjectWarning)
+        // CUSTOM: the work in progress is auto-saved; offer to commit it before the new project replaces it.
+        readyToLeave(this.context.store, this.props.intl).then(
+            ready => {
+                if (ready) this.props.onClickNew(this.props.canSave && this.props.canCreateNew);
+            },
+            e => log.warn('MenuBar: could not save before starting a new project', e)
         );
-        if (readyToReplaceProject) {
-            this.props.onClickNew(this.props.canSave && this.props.canCreateNew);
-        }
     }
     handleClickSeeCommunity (waitForUpdate) {
         if (this.props.shouldSaveBeforeTransition()) {
@@ -574,6 +571,9 @@ class MenuBar extends React.Component {
     }
 }
 
+// CUSTOM: the Redux store, for readyToLeave.
+MenuBar.contextType = ReactReduxContext;
+
 MenuBar.propTypes = {
     accountMenuOpen: PropTypes.bool,
     ariaLabel: PropTypes.string,
@@ -594,7 +594,6 @@ MenuBar.propTypes = {
     canSave: PropTypes.bool,
     canShare: PropTypes.bool,
     className: PropTypes.string,
-    confirmReadyToReplaceProject: PropTypes.func,
     currentLocale: PropTypes.string.isRequired,
     enableCommunity: PropTypes.bool,
     hasActiveMembership: PropTypes.bool,

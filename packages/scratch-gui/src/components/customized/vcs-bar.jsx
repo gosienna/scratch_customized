@@ -39,10 +39,21 @@ const messages = defineMessages({
         defaultMessage: 'Commit to {branch}',
         description: 'Button in the commit popover'
     },
-    cancel: {id: 'gui.customized.vcs.cancel', defaultMessage: 'Cancel', description: 'Button'}
+    cancel: {id: 'gui.customized.vcs.cancel', defaultMessage: 'Cancel', description: 'Button'},
+    autosaved: {
+        id: 'gui.customized.vcs.autosaved',
+        defaultMessage: 'Auto-saved {time}',
+        description: 'Beside the Commit button: when the project was last auto-saved in this browser'
+    },
+    autosavedTitle: {
+        id: 'gui.customized.vcs.autosavedTitle',
+        defaultMessage: 'Your work is saved in this browser. Commit to keep it as a named version and back it up.',
+        description: 'Tooltip of the auto-save time'
+    }
 });
 
 const VcsBar = ({
+    autosavedAt,
     branch,
     branches,
     busy,
@@ -180,11 +191,22 @@ const VcsBar = ({
                     {status.message}
                 </span>
             )}
+            {!status && autosavedAt && (
+                <span
+                    className={styles.status}
+                    title={intl.formatMessage(messages.autosavedTitle)}
+                >
+                    {intl.formatMessage(messages.autosaved, {
+                        time: new Date(autosavedAt).toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'})
+                    })}
+                </span>
+            )}
         </div>
     );
 };
 
 VcsBar.propTypes = {
+    autosavedAt: PropTypes.number,
     branch: PropTypes.string,
     branches: PropTypes.arrayOf(PropTypes.string).isRequired,
     busy: PropTypes.bool,

@@ -155,7 +155,8 @@ const ProjectSaverHOC = function (WrappedComponent) {
             this.props.onSetProjectSaver(null);
         }
         leavePageConfirm (e) {
-            if (this.props.projectChanged) {
+            // CUSTOM: also warn while the project ends in an auto-save that no commit has named yet.
+            if (this.props.projectChanged || this.props.uncommittedAutosave) {
                 // both methods of returning a value may be necessary for browser compatibility
                 (e || window.event).returnValue = true;
                 return true;
@@ -331,6 +332,7 @@ const ProjectSaverHOC = function (WrappedComponent) {
                 isCreatingCopy,
                 isCreatingNew,
                 projectChanged,
+                uncommittedAutosave, // CUSTOM
                 isAnyCreatingNewState,
                 isLoading,
                 isManualUpdating,
@@ -413,6 +415,7 @@ const ProjectSaverHOC = function (WrappedComponent) {
         onUpdatedProject: PropTypes.func,
         noBeforeUnloadHandler: PropTypes.bool.isRequired,
         projectChanged: PropTypes.bool,
+        uncommittedAutosave: PropTypes.bool, // CUSTOM
         reduxProjectId: PropTypes.oneOfType([PropTypes.string, PropTypes.number]),
         reduxProjectTitle: PropTypes.string,
         saveThumbnailOnLoad: PropTypes.bool,
@@ -453,6 +456,7 @@ const ProjectSaverHOC = function (WrappedComponent) {
                 ownProps.onUpdateProjectThumbnail ??
                 getBoundThumbnailSaver(storage),
             projectChanged: state.scratchGui.projectChanged,
+            uncommittedAutosave: state.scratchGui.projectStorage.autosaved, // CUSTOM
             reduxProjectId: state.scratchGui.projectState.projectId,
             reduxProjectTitle: state.scratchGui.projectTitle,
             vm: state.scratchGui.vm

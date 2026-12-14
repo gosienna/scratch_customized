@@ -1,5 +1,6 @@
 // CUSTOM: the My Projects page. Every project is a Git repository in this browser; a project can also be backed up,
-// with its whole history, to a local folder or a Google Drive folder. Old .sb3 files there can be imported.
+// with its whole history, to a local folder, a Google Drive folder, or both. Old .sb3 files there can be imported.
+// Opening a file whose history a project in this browser already has asks whether to merge it into that project.
 import PropTypes from 'prop-types';
 import React, {useCallback, useEffect, useRef, useState} from 'react';
 import {defineMessages, useIntl} from 'react-intl';
@@ -10,6 +11,7 @@ import {getProjectStores, GOOGLE_PICKER_API_KEY, GOOGLE_APP_ID} from '../../lib/
 import {signInToGoogle} from '../../lib/customized/google-account';
 import {
     deleteBrowserProject,
+    finishOpenStoredProject,
     listBrowserProjects,
     openBrowserProject,
     openStoredProject,
@@ -17,6 +19,9 @@ import {
     saveProject,
     unlinkBackup
 } from '../../lib/customized/project-repo';
+import {mergeWithChoices, readyToLeave, resolveBackupProblems} from '../../lib/customized/save-flows';
+import {flushAutosave} from '../../lib/customized/autosave';
+import {askUser} from '../../lib/customized/storage-prompts';
 import {
     closeProjectStorage,
     setLastStoreKind,
@@ -27,7 +32,6 @@ import {setProjectUnchanged} from '../../reducers/project-changed';
 import {closeLoadingProject, openLoadingProject} from '../../reducers/modals';
 import {setProjectTitle} from '../../reducers/project-title';
 import log from '../../lib/log';
-import sharedMessages from '../../lib/shared-messages';
 
 import styles from './project-library.css';
 
@@ -138,6 +142,16 @@ const messages = defineMessages({
         description: 'Project card in This browser: where the project\'s history is also kept'
     },
     folderPlace: {id: 'gui.customized.library.folderPlace', defaultMessage: 'a folder', description: 'Backup place'},
+    bothPlaces: {
+        id: 'gui.customized.library.bothPlaces',
+        defaultMessage: 'a folder and Google Drive',
+        description: 'Backup place: both a local folder and Google Drive'
+    },
+    mergedCopies: {
+        id: 'gui.customized.library.mergedCopies',
+        defaultMessage: 'Opened "{name}". Branches changed on both sides were kept as: {branches}',
+        description: 'Status after merging a file whose other branches could not be merged'
+    },
     remove: {id: 'gui.customized.storage.remove', defaultMessage: 'Delete', description: 'Button'},
     trash: {id: 'gui.customized.storage.trash', defaultMessage: 'Move to trash', description: 'Button (Drive)'},
     nameLabel: {id: 'gui.customized.storage.nameLabel', defaultMessage: 'Project name', description: 'Label'},
@@ -244,10 +258,10 @@ Thumbnail.propTypes = {
 };
 
 const ProjectLibrary = ({
+    branch,
     current,
     initialKind,
     projectTitle,
-    projectChanged,
     vm,
     onClose,
     onKindChange,
@@ -377,9 +391,31 @@ const ProjectLibrary = ({
     }));
     const handleCancelLinking = useCallbackRef(() => setLinkingDrive(false));
 
+    /**
+     * A file matched a project in this browser: ask whether to merge into it or open the file as a new project,
+     * then do it (asking about sprites both sides changed, if any).
+     * @returns {Promise<?object>} the opened project, or null if the user cancelled.
+     */
+    const resolveMatch = async (project, match) => {
+        const decision = await askUser(store.dispatch, 'openMatch', {
+            fileName: project.name,
+            kind,
+            projectName: match.name,
+            relation: match.relation,
+            isCurrent: current?.repoId === match.repoId
+        });
+        if (decision !== 'merge' && decision !== 'new') {
+            await finishOpenStoredProject(vm, kind, project, match, 'cancel');
+            return null;
+        }
+        const opened = await mergeWithChoices(store.dispatch,
+            choices => finishOpenStoredProject(vm, kind, project, match, decision, choices));
+        if (!opened) await finishOpenStoredProject(vm, kind, project, match, 'cancel');
+        return opened;
+    };
+
     const handleOpen = project => run(async () => {
-        const question = intl.formatMessage(sharedMessages.replaceProjectWarning);
-        if (projectChanged && !confirm(question)) return; // eslint-disable-line no-alert
+        if (!await readyToLeave(store, intl)) return;
         // The project server's loading states are not involved: the project stays "showing without ID", as after
         // File > Load from your computer.
         store.dispatch(openLoadingProject());
@@ -388,35 +424,47 @@ const ProjectLibrary = ({
             opened = kind === 'browser' ?
                 await openBrowserProject(vm, project) :
                 await openStoredProject(vm, kind, project);
-            store.dispatch(setProjectTitle(opened.current.name));
-            store.dispatch(setProjectUnchanged());
         } finally {
             store.dispatch(closeLoadingProject());
         }
-        onStored(opened.current, opened.branch);
+        if (opened.match) opened = await resolveMatch(project, opened.match);
+        if (!opened) return;
+        store.dispatch(setProjectTitle(opened.current.name));
+        store.dispatch(setProjectUnchanged());
+        onStored(opened.current, opened.branch, opened.autosaved);
+        if (opened.backupErrors && Object.keys(opened.backupErrors).length > 0) {
+            await resolveBackupProblems(store, opened.current, opened.backupErrors);
+        }
+        if (opened.copies?.length) {
+            setStatus(intl.formatMessage(messages.mergedCopies, {
+                name: opened.current.name,
+                branches: opened.copies.join(', ')
+            }));
+            return;
+        }
         onClose();
     });
 
-    /** Save the current project here, or (`asNew`) as a new project. */
+    /** Save the current project (also backing it up here, on a folder or Drive tab), or (`asNew`) as a new one. */
     const save = asNew => run(async () => {
         const projectName = name.trim();
+        await flushAutosave();
         const result = await saveProject({
             vm,
             current,
             name: projectName,
             asNew,
-            // This browser keeps a project's backup where it is; a folder or Drive tab backs it up there.
-            ...(kind === 'browser' ? (asNew && {backupKind: null}) : {backupKind: kind})
+            addBackup: kind === 'browser' ? null : kind
         });
         store.dispatch(setProjectTitle(projectName));
         store.dispatch(setProjectUnchanged());
         onStored(result.current, result.branch);
         setName(projectName);
-        if (result.backupError) {
-            setError(intl.formatMessage(messages.savedNotBackedUp, {
-                name: projectName,
-                error: result.backupError.message
-            }));
+        const resolved = await resolveBackupProblems(store, result.current, result.backupErrors);
+        onStored(resolved.current, resolved.branch ?? result.branch);
+        const failed = Object.values(resolved.backupErrors)[0];
+        if (failed) {
+            setError(intl.formatMessage(messages.savedNotBackedUp, {name: projectName, error: failed.message}));
         } else {
             setStatus(intl.formatMessage(result.committed ? messages.saved : messages.upToDate, {name: projectName}));
         }
@@ -425,7 +473,7 @@ const ProjectLibrary = ({
 
     const isCurrent = project => Boolean(current) && (kind === 'browser' ?
         current.repoId === project.id :
-        current.backupKind === kind && current.backupId === project.id);
+        current.backups?.[kind] === project.id);
 
     const handleRemove = project => {
         const message = {
@@ -440,13 +488,15 @@ const ProjectLibrary = ({
                 if (isCurrent(project)) onStored(null);
             } else {
                 await activeStore.remove(project.id);
-                if (isCurrent(project)) {
-                    await unlinkBackup(current.repoId);
-                    onStored({...current, backupKind: null, backupId: null}, null);
-                }
+                if (isCurrent(project)) onStored(await unlinkBackup(current.repoId, kind), branch);
             }
             setProjects(await listProjects());
         });
+    };
+
+    const describeBackups = backups => {
+        if ('folder' in backups && 'drive' in backups) return intl.formatMessage(messages.bothPlaces);
+        return intl.formatMessage('drive' in backups ? messages.drive : messages.folderPlace);
     };
 
     const loadThumbnail = useCallbackRef(id => (kind === 'browser' ? repoThumbnail(id) : activeStore.thumbnail(id)));
@@ -570,7 +620,7 @@ const ProjectLibrary = ({
                     disabled={busy || !name.trim()}
                     onClick={handleSaveCurrentClick}
                 >
-                    {intl.formatMessage(kind === 'browser' || current.backupKind === kind ?
+                    {intl.formatMessage(kind === 'browser' || kind in (current.backups ?? {}) ?
                         messages.save : messages.saveHere)}
                 </button>
             )}
@@ -610,12 +660,9 @@ const ProjectLibrary = ({
                             {project.format === 'sb3' && (
                                 <span className={styles.cardBadge}>{intl.formatMessage(messages.oldFormat)}</span>
                             )}
-                            {project.backupKind && (
+                            {project.backups && Object.keys(project.backups).length > 0 && (
                                 <span className={styles.cardMeta}>
-                                    {intl.formatMessage(messages.backedUp, {
-                                        place: intl.formatMessage(project.backupKind === 'drive' ?
-                                            messages.drive : messages.folderPlace)
-                                    })}
+                                    {intl.formatMessage(messages.backedUp, {place: describeBackups(project.backups)})}
                                 </span>
                             )}
                         </button>
@@ -682,15 +729,14 @@ const ProjectLibrary = ({
 };
 
 ProjectLibrary.propTypes = {
+    branch: PropTypes.string,
     current: PropTypes.shape({
         repoId: PropTypes.string,
         name: PropTypes.string,
-        backupKind: PropTypes.string,
-        backupId: PropTypes.string
+        backups: PropTypes.object
     }),
     initialKind: PropTypes.oneOf(STORE_KINDS).isRequired,
     projectTitle: PropTypes.string,
-    projectChanged: PropTypes.bool,
     vm: PropTypes.shape({loadProject: PropTypes.func, saveProjectSb3: PropTypes.func}).isRequired,
     onClose: PropTypes.func.isRequired,
     onKindChange: PropTypes.func.isRequired,
@@ -703,17 +749,17 @@ const ProjectLibraryWrapper = ({open, ...props}) => (open ? <ProjectLibrary {...
 
 const mapStateToProps = state => ({
     open: state.scratchGui.projectStorage.dialog === 'projects',
+    branch: state.scratchGui.projectStorage.branch,
     current: state.scratchGui.projectStorage.current,
     initialKind: state.scratchGui.projectStorage.lastKind,
     projectTitle: state.scratchGui.projectTitle,
-    projectChanged: state.scratchGui.projectChanged,
     vm: state.scratchGui.vm
 });
 
 const mapDispatchToProps = dispatch => ({
     onClose: () => dispatch(closeProjectStorage()),
     onKindChange: kind => dispatch(setLastStoreKind(kind)),
-    onStored: (current, branch) => dispatch(setStoredProject(current, branch))
+    onStored: (current, branch, autosaved) => dispatch(setStoredProject(current, branch, autosaved))
 });
 
 export default connect(mapStateToProps, mapDispatchToProps)(ProjectLibraryWrapper);
