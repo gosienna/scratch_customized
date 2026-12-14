@@ -416,6 +416,11 @@ export const createBranch = async (repo: ProjectRepo, name: string): Promise<voi
   await git.branch({ ...repo, ref: name, checkout: true })
 }
 
+/** Create (or move) a branch to point at a commit, without switching to it. */
+export const setBranchAt = async (repo: ProjectRepo, name: string, oid: string): Promise<void> => {
+  await git.writeRef({ ...repo, ref: `refs/heads/${name}`, value: oid, force: true })
+}
+
 /** Switch to another branch; returns the .sb3 of its latest version. */
 export const switchBranch = async (repo: ProjectRepo, name: string): Promise<ArrayBuffer> => {
   await git.checkout({ ...repo, ref: name, force: true })

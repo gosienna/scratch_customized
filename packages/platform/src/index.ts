@@ -46,6 +46,7 @@ export {
   pushToRemote,
   readVersion,
   setBackup,
+  setBranchAt,
   setRepoSetting,
   switchBranch,
 } from './vcs/repo'
