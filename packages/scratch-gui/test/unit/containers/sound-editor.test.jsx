@@ -96,6 +96,26 @@ describe('Sound Editor Container', () => {
         expect(vm.renameSound).toHaveBeenCalledWith(soundIndex, 'hello');
     });
 
+    // CUSTOM: a textarea elsewhere on the page (the AI helper's message box) keeps its own keys
+    test('it ignores keyboard shortcuts typed in a textarea', () => {
+        renderWithIntl(
+            <SoundEditor
+                soundIndex={soundIndex}
+                store={store}
+            />
+        );
+        const textarea = document.createElement('textarea');
+        document.body.appendChild(textarea);
+
+        const notPrevented = fireEvent.keyDown(textarea, {key: 'Backspace'});
+        fireEvent.keyDown(textarea, {key: ' '});
+
+        expect(notPrevented).toBe(true);
+        expect(vm.updateSoundBuffer).not.toHaveBeenCalled();
+        expect(mockAudioBufferPlayer.instance.play).not.toHaveBeenCalled();
+        textarea.remove();
+    });
+
     test('it handles an effect by submitting the result and playing', async () => {
         renderWithIntl(
             <SoundEditor

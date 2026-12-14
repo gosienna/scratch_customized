@@ -82,8 +82,8 @@ class SoundEditor extends React.Component {
         document.removeEventListener('keydown', this.handleKeyPress);
     }
     handleKeyPress (event) {
-        if (event.target instanceof HTMLInputElement) {
-            // Ignore keyboard shortcuts if a text input field is focused
+        if (event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement) {
+            // CUSTOM: ignore keyboard shortcuts while a text field or text area (e.g. the AI helper) is focused
             return;
         }
         if (this.props.isFullScreen) {

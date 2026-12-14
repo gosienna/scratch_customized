@@ -27,8 +27,8 @@ const KeyboardShortcutsHOC = function (WrappedComponent) {
             ]);
         }
         handleKeyPress (event) {
-            if (event.target instanceof HTMLInputElement) {
-                // Ignore keyboard shortcuts if a text input field is focused
+            if (event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement) {
+                // CUSTOM: ignore keyboard shortcuts while a text field or text area (e.g. the AI helper) is focused
                 return;
             }
             // Don't activate keyboard shortcuts during text editing

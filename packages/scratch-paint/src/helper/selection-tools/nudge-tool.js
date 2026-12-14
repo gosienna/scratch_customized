@@ -21,8 +21,8 @@ class NudgeTool {
         this.boundingBoxTool.isBitmap = mode in BitmapModes;
     }
     onKeyDown (event) {
-        if (event.event.target instanceof HTMLInputElement) {
-            // Ignore nudge if a text input field is focused
+        if (event.event.target instanceof HTMLInputElement || event.event.target instanceof HTMLTextAreaElement) {
+            // CUSTOM: ignore nudge while a text field or text area (e.g. the AI helper) is focused
             return;
         }
 
