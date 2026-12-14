@@ -32,8 +32,13 @@ editor-only feature needs a lowering, a raising rule, and a runtime that behaves
   the project" (off by default). Turning that on asks for a 6-digit PIN, chosen the first time
   (`containers/customized/ai-edit-unlock-modal.jsx`; only its SHA-256 hash is kept, in localStorage
   `scratchCustomized.aiAssistantPinHash`; removing that key resets the PIN and keeps projects).
-- Projects are Git repositories in the browser (LightningFS); Save = commit. `scratch-gui/src/lib/customized/
-  project-repo.js` commits, backs up and opens projects; a `.sb3` is only ever made on export.
+- Projects are Git repositories in the browser (LightningFS), the single source of truth; Commit = commit. Edits
+  are auto-saved as an "Auto-saved" commit on the current branch that later auto-saves amend until a commit names
+  it (`lib/customized/autosave.js`, `autosaveProject` in `vcs/repo.ts`). `scratch-gui/src/lib/customized/
+  project-repo.js` commits, backs up (to a folder and/or Drive, one bundle each) and opens projects; opening a
+  backup whose history matches a browser project offers a per-sprite merge (`vcs/merge.ts`). Prompts that need the
+  user (commit before leaving, choose/reconnect a backup, merge) go through `lib/customized/storage-prompts.js` and
+  `lib/customized/save-flows.js`. A `.sb3` is only ever made on export.
 - `packages/scratch-gui/src/{lib,containers}/customized/` and `reducers/{editor-mode,project-storage}.js`: the
   GUI side. Edits to upstream files are marked `// CUSTOM`.
 - `packages/scratch-vm/src/virtual-machine.js`: the transform hook (`setProjectTransforms`, `addPrimitives`).

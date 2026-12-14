@@ -237,7 +237,7 @@ For each release, take 5 key fixtures and:
 | Typed expressions, mouse up, block-local variable naming, runtime primitives | `packages/platform/src/{expr,runtime}/`, `local-vars.ts` | 120-frame differential run vs. stock blocks |
 | Custom-mode GUI: blocks, scope colors, grouped Variables palette, "Add block-local variable" | `packages/scratch-gui/src/lib/customized/blocks.js` | browser checks |
 | Editor modes (Settings > Editor: Custom / Text / Original Scratch) | `lib/customized/{editor-mode,switch-editor-mode}.js` | browser checks |
-| Projects are Git repositories in the browser; Save = commit; the whole history is backed up as one Git bundle (`<name>.scratch.bundle`) to a local folder or Google Drive folder; old `.sb3` files there are imported; My Projects page with thumbnails | `packages/platform/src/{storage,vcs/bundle.ts}`, `lib/customized/project-repo.js`, `containers/customized/project-library.jsx` | bundle round trip + `git clone`/`fsck` by desktop Git; GUI service test (commit, backup, conflict, open, import); saved to and opened from Drive live |
+| Projects are Git repositories in the browser; Save = commit; auto-save as a rolling commit; the whole history is backed up as one Git bundle (`<name>.scratch.bundle`) to a local folder and/or Google Drive folder; matching backups merge per sprite; old `.sb3` files there are imported; My Projects page with thumbnails | `packages/platform/src/{storage,vcs/bundle.ts}`, `lib/customized/project-repo.js`, `containers/customized/project-library.jsx` | bundle round trip + `git clone`/`fsck` by desktop Git; GUI service test (commit, backup, conflict, open, import); saved to and opened from Drive live |
 | Branch chip and Commit button in the menu bar (Ctrl/Cmd+S, File > Save now) | `containers/customized/vcs-bar.jsx`, `components/customized/vcs-bar.jsx` | browser checks |
 | Text mode, Python and JavaScript styles | `packages/platform/src/text/`, `containers/customized/text-code-panel.jsx` | round trip of every fixture in both dialects + behavior check; browser checks |
 | Git version history (save, diff, open, download .sb3, branches, push) | `packages/platform/src/vcs/`, `containers/customized/history-modal.jsx` | Node test with a real repo; browser checks |
@@ -259,10 +259,16 @@ For each release, take 5 key fixtures and:
 - **Mode switches and text edits save and reload the project** (same code path as a real save/load).
 - **Text mode applies on demand** (button or Ctrl/Cmd+Enter) instead of while typing, so half-typed code never
   touches the project. About 90 blocks have a text form; every other block round-trips as `scratch_block(...)`.
-- **Git is the only project format** (no `.sb3` stores): a project's repository lives in the browser, and a folder
-  or Drive keeps a Git bundle of it (desktop Git can `git clone` it). A save that finds the backup changed elsewhere
-  on the same branch keeps the commit locally and does not overwrite the backup (merge is not built yet).
-  `.sb3` files are made only by File > Save to your computer and History > Download .sb3.
+- **Git is the only project format** (no `.sb3` stores): a project's repository lives in the browser and is the
+  single source of truth; a folder and/or Drive each keep a Git bundle of it (desktop Git can `git clone` it).
+  A commit that finds a backup changed elsewhere keeps the commit locally, does not overwrite the backup, and offers
+  to merge it in. `.sb3` files are made only by File > Save to your computer and History > Download .sb3.
+- **Auto-save is a rolling commit** on the current branch (message "Auto-saved"), amended by later auto-saves until
+  a commit names it; it is never amended after an upload. Auto-save writes only to the browser; backups upload on
+  Commit. Before another project, branch or version replaces the editor's, the user is asked to commit.
+- **Merge is per sprite** (`vcs/merge.ts`): sprites changed on one side take that side; sprites changed on both
+  are chosen "mine"/"theirs" in a dialog; globals the merged sprites use are added to the Stage. Backups match a
+  browser project by link or by the same first commit; other diverged branches are kept as `<branch>-<place>`.
 - **Pages path**: the GitHub repository is `scratch_customized`, so the site is at `/scratch_customized/`.
 - Upstream's npm-release, preview-deploy, i18n and bot workflows were removed (they would fail in this fork).
 
@@ -270,9 +276,10 @@ For each release, take 5 key fixtures and:
 - Typing an expression directly into a number slot (use the `ƒ` block for now).
 - Renaming a custom block does not rename its block-local variables; renaming a variable does not update
   expressions that mention it.
-- Git: push only to GitHub (no pull); no merge yet, so a backup changed on two computers must be saved as a new
-  project. Planned next: a Scratch-aware three-way merge with a per-sprite Resolve dialog, then autosave to the
-  working tree, commit to another branch, and Put aside / Bring back (stash).
+- Git: push only to GitHub (no pull). Merging is per sprite only (no block-level merge inside a sprite; a renamed
+  sprite counts as deleted plus added). Planned next: commit to another branch, and Put aside / Bring back (stash).
+- The folder picker, Google sign-in popup and Picker in the backup prompt have not been tried live (native dialogs
+  automated browsers cannot drive).
 - Compatibility Level 4 (a corpus of ~50 real community projects).
 - Offline service worker (PWA) and an About dialog linking the source (AGPL).
 - Google Picker and the local-folder picker have not been tried live (the folder picker is a native dialog that
