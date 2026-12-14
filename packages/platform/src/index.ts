@@ -28,24 +28,53 @@ export { applyText, targetToText, TextSyntaxError } from './text'
 export type { TextDialect } from './text'
 
 export {
+  AUTOSAVE_MESSAGE,
+  autosaveProject,
+  BACKUP_KINDS,
   commitProject,
   createBranch,
   currentBranch,
   diffVersions,
+  getBackups,
   getRepoSetting,
   headVersion,
+  isAutosaved,
   listBranches,
   listProjectRepos,
   listVersions,
   openProjectRepo,
   pushToRemote,
   readVersion,
+  setBackup,
   setRepoSetting,
   switchBranch,
 } from './vcs/repo'
-export type { Author, ProjectRepo, RemoteOptions, RepoSetting, RepoSummary, Version, VersionDiff } from './vcs/repo'
+export type {
+  Author,
+  BackupKind,
+  BackupLink,
+  BackupLinks,
+  ProjectRepo,
+  RemoteOptions,
+  RepoSetting,
+  RepoSummary,
+  Version,
+  VersionDiff,
+} from './vcs/repo'
 export { deleteBrowserRepo, getBrowserGitFs, listBrowserRepos, newProjectId, repoDirFor } from './vcs/browser-fs'
-export { bundleToken, cloneBundle, createBundle, parseBundle, repoToken, syncFromBundle } from './vcs/bundle'
-export type { Bundle, ParsedBundle, SyncResult } from './vcs/bundle'
+export {
+  bundleToken,
+  cloneBundle,
+  createBundle,
+  fetchBundle,
+  parseBundle,
+  relationOf,
+  repoToken,
+  rootCommit,
+  syncFromBundle,
+} from './vcs/bundle'
+export type { Bundle, HistoryRelation, ParsedBundle, SyncResult } from './vcs/bundle'
+export { mergeIntoCurrent, mergeProjects, mergeSb3 } from './vcs/merge'
+export type { MergeChange, MergeChoices, MergeConflict, MergeSide, ProjectMerge } from './vcs/merge'
 
 export * from './assistant'

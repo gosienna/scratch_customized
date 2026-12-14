@@ -89,8 +89,13 @@ export const openProjectRepo = async (fs: PromiseFsClient, dir: string): Promise
   return { fs, dir }
 }
 
-/** Settings kept in a repository's Git config, under `scratch.`. */
-export type RepoSetting = 'name' | 'backupKind' | 'backupId' | 'syncedToken'
+/**
+ * Settings kept in a repository's Git config, under `scratch.`. `autosaveOid` is the commit the last auto-save made
+ * (see `autosaveProject`); `backupPrompt` is `never` once the user chose to keep the project only in this browser.
+ * `backupKind`, `backupId` and `syncedToken` are the single backup link of older repositories (see `getBackups`).
+ */
+export type RepoSetting =
+  'name' | 'autosaveOid' | 'backupPrompt' | 'rootCommit' | 'backupKind' | 'backupId' | 'syncedToken'
 
 export const getRepoSetting = async (repo: ProjectRepo, key: RepoSetting): Promise<string | undefined> =>
   ((await git.getConfig({ ...repo, path: `scratch.${key}` })) as string | undefined) ?? undefined
@@ -100,14 +105,71 @@ export const setRepoSetting = async (repo: ProjectRepo, key: RepoSetting, value:
   await git.setConfig({ ...repo, path: `scratch.${key}`, value })
 }
 
+/** The places a repository can be backed up to, as one bundle file each. */
+export type BackupKind = 'folder' | 'drive'
+export const BACKUP_KINDS: readonly BackupKind[] = ['folder', 'drive']
+
+export interface BackupLink {
+  /** The bundle file in that place; undefined until the next save creates it (e.g. after importing an .sb3). */
+  id?: string
+  /** The token of the bundle last uploaded or synced, to tell whether the file changed elsewhere since. */
+  syncedToken?: string
+}
+
+export type BackupLinks = Partial<Record<BackupKind, BackupLink>>
+
+const backupPath = (kind: BackupKind, key: 'linked' | 'id' | 'syncedToken') => `scratchBackup.${kind}.${key}`
+
+const getConfig = async (repo: ProjectRepo, path: string): Promise<string | undefined> =>
+  ((await git.getConfig({ ...repo, path })) as string | undefined) ?? undefined
+
+/** Link (or, with `undefined`, unlink) a backup place. */
+export const setBackup = async (repo: ProjectRepo, kind: BackupKind, link: BackupLink | undefined) => {
+  await git.setConfig({ ...repo, path: backupPath(kind, 'linked'), value: link ? 'true' : undefined })
+  await git.setConfig({ ...repo, path: backupPath(kind, 'id'), value: link?.id })
+  await git.setConfig({ ...repo, path: backupPath(kind, 'syncedToken'), value: link?.syncedToken })
+}
+
+/** Where the repository is backed up. A repository from before it could have two backups is converted here. */
+export const getBackups = async (repo: ProjectRepo): Promise<BackupLinks> => {
+  const legacyKind = await getRepoSetting(repo, 'backupKind')
+  if (legacyKind === 'folder' || legacyKind === 'drive') {
+    await setBackup(repo, legacyKind, {
+      id: await getRepoSetting(repo, 'backupId'),
+      syncedToken: await getRepoSetting(repo, 'syncedToken'),
+    })
+  }
+  if (legacyKind !== undefined) {
+    for (const key of ['backupKind', 'backupId', 'syncedToken'] as const) await setRepoSetting(repo, key, undefined)
+  }
+  const links: BackupLinks = {}
+  for (const kind of BACKUP_KINDS) {
+    if ((await getConfig(repo, backupPath(kind, 'linked'))) !== 'true') continue
+    links[kind] = {
+      id: await getConfig(repo, backupPath(kind, 'id')),
+      syncedToken: await getConfig(repo, backupPath(kind, 'syncedToken')),
+    }
+  }
+  return links
+}
+
 export interface RepoSummary {
   /** The repository's directory name under the root. */
   id: string
   name: string
   /** When the newest version on the current branch was saved (milliseconds since the epoch); 0 if none was. */
   modified: number
-  backupKind?: string
-  backupId?: string
+  /** The bundle file in each place the repository is backed up to (null until the next save creates it). */
+  backups: Partial<Record<BackupKind, string | null>>
+}
+
+const backupIds = (links: BackupLinks): RepoSummary['backups'] => {
+  const ids: RepoSummary['backups'] = {}
+  for (const kind of BACKUP_KINDS) {
+    const link = links[kind]
+    if (link) ids[kind] = link.id ?? null
+  }
+  return ids
 }
 
 /** The project repositories under `root`, newest first. */
@@ -123,8 +185,7 @@ export const listProjectRepos = async (fs: PromiseFsClient, root: string): Promi
       // Repositories made before names were kept in the config are named by their directory.
       name: (await getRepoSetting(repo, 'name')) ?? decodeURIComponent(id),
       modified: latest ? latest.commit.author.timestamp * 1000 : 0,
-      backupKind: await getRepoSetting(repo, 'backupKind'),
-      backupId: await getRepoSetting(repo, 'backupId'),
+      backups: backupIds(await getBackups(repo)),
     })
   }
   return summaries.sort((a, b) => b.modified - a.modified)
@@ -185,7 +246,37 @@ const hasStagedChanges = async ({ fs, dir }: ProjectRepo): Promise<boolean> =>
   (await git.statusMatrix({ fs, dir })).some(([, head, , stage]) => head !== stage)
 
 /**
- * Record the project as a new version. Returns the new commit, or null when nothing changed since the last one.
+ * Record the merge of commit `theirs` into the current branch: the project in `sb3` becomes a commit whose
+ * parents are the branch's latest commit and `theirs`.
+ */
+export const commitMerge = async (
+  repo: ProjectRepo,
+  sb3: ArrayBuffer,
+  theirs: string,
+  message: string,
+  author: Author,
+): Promise<string> => {
+  const ours = await git.resolveRef({ ...repo, ref: 'HEAD' })
+  await writeWorkingTree(repo, sb3)
+  await stageAll(repo)
+  return git.commit({ ...repo, message, author: gitAuthor(author), parent: [ours, theirs] })
+}
+
+/** The message of the commit an auto-save makes, until a manual commit gives it a real one. */
+export const AUTOSAVE_MESSAGE = 'Auto-saved'
+
+/** The current branch's latest commit is the last auto-save, which no manual commit has named yet. */
+export const isAutosaved = async (repo: ProjectRepo): Promise<boolean> => {
+  const head = await headVersion(repo)
+  return head !== undefined && head === (await getRepoSetting(repo, 'autosaveOid'))
+}
+
+const gitAuthor = (author: Author) => ({ name: author.name, email: author.email ?? '' })
+
+/**
+ * Record the project as a new version. When the branch ends in an auto-save, that commit is replaced by this
+ * version (so auto-saves never pile up in the history). Returns the new commit, or null when nothing changed since
+ * the last named version.
  */
 export const commitProject = async (
   repo: ProjectRepo,
@@ -195,9 +286,32 @@ export const commitProject = async (
 ): Promise<string | null> => {
   await writeWorkingTree(repo, sb3)
   await stageAll(repo)
+  const amend = await isAutosaved(repo)
+  const isFirst = (await git.log({ ...repo, depth: 1 }).catch(() => [])).length === 0
+  if (!isFirst && !amend && !(await hasStagedChanges(repo))) return null
+  const oid = await git.commit({ ...repo, message, author: gitAuthor(author), amend })
+  if (amend) await setRepoSetting(repo, 'autosaveOid', undefined)
+  return oid
+}
+
+/**
+ * Save the project on the current branch without the user naming a version: the first auto-save after a named
+ * version adds a commit, and later ones replace it until `commitProject` names it. Returns the commit, or null
+ * when nothing changed. Never call this after the auto-save commit was shared (uploaded): clear `autosaveOid` then.
+ */
+export const autosaveProject = async (
+  repo: ProjectRepo,
+  sb3: ArrayBuffer,
+  author: Author,
+): Promise<string | null> => {
+  await writeWorkingTree(repo, sb3)
+  await stageAll(repo)
   const isFirst = (await git.log({ ...repo, depth: 1 }).catch(() => [])).length === 0
   if (!isFirst && !(await hasStagedChanges(repo))) return null
-  return git.commit({ ...repo, message, author: { name: author.name, email: author.email ?? '' } })
+  const amend = await isAutosaved(repo)
+  const oid = await git.commit({ ...repo, message: AUTOSAVE_MESSAGE, author: gitAuthor(author), amend })
+  await setRepoSetting(repo, 'autosaveOid', oid)
+  return oid
 }
 
 /** The versions on the current branch (or `ref`), newest first. */

@@ -197,3 +197,24 @@ export const syncFromBundle = async (
   }
   return result
 }
+
+/** The first commit of the history that `ref` is on (undefined before the first version). */
+export const rootCommit = async (repo: ProjectRepo, ref = 'HEAD'): Promise<string | undefined> => {
+  const entries = await git.log({ ...repo, ref }).catch(() => [])
+  return entries.at(-1)?.oid
+}
+
+/**
+ * How commit `theirs` relates to commit `ours` (both must be in the repository, e.g. after `fetchBundle`):
+ * `ahead` when theirs has every commit of ours and more, `behind` when ours has every commit of theirs and more,
+ * `diverged` when each has commits the other lacks, `unrelated` when they share no history.
+ */
+export type HistoryRelation = 'same' | 'ahead' | 'behind' | 'diverged' | 'unrelated'
+
+export const relationOf = async (repo: ProjectRepo, ours: string, theirs: string): Promise<HistoryRelation> => {
+  if (ours === theirs) return 'same'
+  if (await git.isDescendent({ ...repo, oid: theirs, ancestor: ours, depth: -1 })) return 'ahead'
+  if (await git.isDescendent({ ...repo, oid: ours, ancestor: theirs, depth: -1 })) return 'behind'
+  const bases = (await git.findMergeBase({ ...repo, oids: [ours, theirs] })) as string[]
+  return bases.length > 0 ? 'diverged' : 'unrelated'
+}

@@ -7,23 +7,45 @@ import { afterEach, beforeEach, describe, expect, test } from 'vitest'
 import { lowerProject } from '../../src/compat/lower'
 import type { SerializedProject } from '../../src/sb3/types'
 import { applyText } from '../../src/text'
-import { bundleToken, cloneBundle, createBundle, parseBundle, repoToken, syncFromBundle } from '../../src/vcs/bundle'
 import {
+  bundleToken,
+  cloneBundle,
+  createBundle,
+  fetchBundle,
+  parseBundle,
+  relationOf,
+  repoToken,
+  rootCommit,
+  syncFromBundle,
+} from '../../src/vcs/bundle'
+import {
+  AUTOSAVE_MESSAGE,
+  autosaveProject,
   commitProject,
   createBranch,
   currentBranch,
+  getBackups,
   getRepoSetting,
+  headVersion,
+  isAutosaved,
   listProjectRepos,
   listVersions,
   openProjectRepo,
   type ProjectRepo,
   readVersion,
   removeDirectory,
+  setBackup,
   setRepoSetting,
   switchBranch,
 } from '../../src/vcs/repo'
 import { customFeaturesProject } from '../fixtures/custom-features'
 import { createVm } from './vm-helpers'
+
+/** The value, which the test expects to be there. */
+const defined = <T>(value: T | undefined): T => {
+  if (value === undefined) throw new Error('expected a value')
+  return value
+}
 
 let root: string
 let repo: ProjectRepo
@@ -153,21 +175,22 @@ describe('project repositories', () => {
   test('keep settings in their Git config, and are listed and removed', async () => {
     await setRepoSetting(repo, 'name', 'Space Game')
     await commitProject(repo, await sb3Of(base()), 'First', me)
-    await setRepoSetting(repo, 'backupKind', 'drive')
-    await setRepoSetting(repo, 'backupId', 'f1')
+    await setBackup(repo, 'drive', { id: 'f1', syncedToken: 't1' })
+    await setBackup(repo, 'folder', {})
     expect(await getRepoSetting(repo, 'name')).toBe('Space Game')
-    await setRepoSetting(repo, 'backupId', undefined)
-    expect(await getRepoSetting(repo, 'backupId')).toBeUndefined()
+    expect(await getBackups(repo)).toEqual({ drive: { id: 'f1', syncedToken: 't1' }, folder: {} })
+    await setBackup(repo, 'folder', undefined)
+    expect(await getBackups(repo)).toEqual({ drive: { id: 'f1', syncedToken: 't1' } })
 
     // A repository from before names were kept in the config is named by its directory.
     const old = await openProjectRepo(fs, path.join(root, encodeURIComponent('Old game')))
     await commitProject(old, await sb3Of(base()), 'First', me)
 
     const listed = await listProjectRepos(fs, root)
-    expect(listed.map((r) => [r.id, r.name, r.backupKind])).toEqual(
+    expect(listed.map((r) => [r.id, r.name, r.backups])).toEqual(
       expect.arrayContaining([
-        ['a', 'Space Game', 'drive'],
-        ['Old%20game', 'Old game', undefined],
+        ['a', 'Space Game', { drive: 'f1' }],
+        ['Old%20game', 'Old game', {}],
       ]),
     )
     expect(listed.every((r) => r.modified > 0)).toBe(true)
@@ -175,5 +198,85 @@ describe('project repositories', () => {
     await removeDirectory(fs, old.dir)
     expect((await listProjectRepos(fs, root)).map((r) => r.id)).toEqual(['a'])
     expect(await git.listBranches(repo)).toEqual(['main'])
+  })
+})
+
+describe('backup links', () => {
+  test('a repository with the older single backup link is converted', async () => {
+    await setRepoSetting(repo, 'backupKind', 'folder')
+    await setRepoSetting(repo, 'backupId', 'Game.scratch.bundle')
+    await setRepoSetting(repo, 'syncedToken', 'abc')
+    expect(await getBackups(repo)).toEqual({ folder: { id: 'Game.scratch.bundle', syncedToken: 'abc' } })
+    expect(await getRepoSetting(repo, 'backupKind')).toBeUndefined()
+    expect(await getRepoSetting(repo, 'backupId')).toBeUndefined()
+    // An imported .sb3 was linked before it had a bundle file.
+    const imported = await openProjectRepo(fs, path.join(root, 'b'))
+    await setRepoSetting(imported, 'backupKind', 'drive')
+    expect(await getBackups(imported)).toEqual({ drive: {} })
+  })
+})
+
+describe('auto-save', () => {
+  test('replaces its own commit until a manual commit names it', async () => {
+    await commitProject(repo, await sb3Of(base()), 'First', me)
+    const first = await autosaveProject(repo, await sb3Of(say(base(), 'one')), me)
+    expect(first).not.toBeNull()
+    expect(await isAutosaved(repo)).toBe(true)
+    const second = await autosaveProject(repo, await sb3Of(say(base(), 'two')), me)
+    expect(second).not.toBe(first)
+    // Nothing changed: no commit.
+    expect(await autosaveProject(repo, await sb3Of(say(base(), 'two')), me)).toBeNull()
+    expect((await listVersions(repo)).map((v) => v.message)).toEqual([AUTOSAVE_MESSAGE, 'First'])
+
+    // Committing with nothing new still names the auto-save.
+    const named = await commitProject(repo, await sb3Of(say(base(), 'two')), 'Second', me)
+    expect(named).not.toBeNull()
+    expect(await isAutosaved(repo)).toBe(false)
+    expect((await listVersions(repo)).map((v) => v.message)).toEqual(['Second', 'First'])
+
+    // The next auto-save starts a new commit instead of replacing the named one.
+    await autosaveProject(repo, await sb3Of(say(base(), 'three')), me)
+    expect((await listVersions(repo)).map((v) => v.message)).toEqual([AUTOSAVE_MESSAGE, 'Second', 'First'])
+    // Once shared, an auto-save commit is never replaced.
+    await setRepoSetting(repo, 'autosaveOid', undefined)
+    await autosaveProject(repo, await sb3Of(say(base(), 'four')), me)
+    expect((await listVersions(repo)).map((v) => v.message)).toEqual([
+      AUTOSAVE_MESSAGE,
+      AUTOSAVE_MESSAGE,
+      'Second',
+      'First',
+    ])
+  })
+
+  test('makes the first commit of a new repository', async () => {
+    expect(await autosaveProject(repo, await sb3Of(base()), me)).not.toBeNull()
+    expect(await isAutosaved(repo)).toBe(true)
+  })
+})
+
+describe('history relations', () => {
+  test('tells whether a bundle is ahead of, behind, diverged from or unrelated to a repository', async () => {
+    await commitProject(repo, await sb3Of(base()), 'First', me)
+    const other = await cloneBundle(fs, path.join(root, 'other'), (await createBundle(repo)).bytes)
+    expect(await rootCommit(other)).toBe(await rootCommit(repo))
+    const shared = defined(await headVersion(repo))
+
+    await commitProject(other, await sb3Of(say(base(), 'there')), 'There', me)
+    const theirs = defined(await headVersion(other))
+    await fetchBundle(repo, (await createBundle(other)).bytes)
+    expect(await relationOf(repo, shared, theirs)).toBe('ahead')
+    expect(await relationOf(repo, theirs, shared)).toBe('behind')
+    expect(await relationOf(repo, shared, shared)).toBe('same')
+
+    await commitProject(repo, await sb3Of(say(base(), 'here')), 'Here', me)
+    expect(await relationOf(repo, defined(await headVersion(repo)), theirs)).toBe('diverged')
+
+    const stranger = await openProjectRepo(fs, path.join(root, 'stranger'))
+    await commitProject(stranger, await sb3Of(say(base(), 'stranger')), 'Alone', { name: 'Someone else' })
+    await fetchBundle(repo, (await createBundle(stranger)).bytes)
+    expect(await rootCommit(stranger)).not.toBe(await rootCommit(repo))
+    expect(await relationOf(repo, defined(await headVersion(repo)), defined(await headVersion(stranger)))).toBe(
+      'unrelated',
+    )
   })
 })
