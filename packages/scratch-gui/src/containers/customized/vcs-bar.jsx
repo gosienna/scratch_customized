@@ -9,6 +9,7 @@ import {listBranches} from '@scratch-customized/platform';
 
 import VcsBar from '../../components/customized/vcs-bar.jsx';
 import {startAutosave} from '../../lib/customized/autosave';
+import {startReopenLast} from '../../lib/customized/reopen-last';
 import {
     createProjectBranch,
     openRepo,
@@ -63,6 +64,7 @@ const VcsBarContainer = ({
     const canCommit = !current || projectChanged || autosaved;
 
     useEffect(() => startAutosave(store), [store]);
+    useEffect(() => startReopenLast(store), [store]);
 
     // Success messages fade after a while; errors stay until the next action.
     useEffect(() => {
